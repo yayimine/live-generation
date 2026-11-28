@@ -1,0 +1,56 @@
+{
+  "id": "win-turn",
+  "level": {
+    "title": "win-turn",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": 3,
+        "y": 0
+      },
+      {
+        "x": 3,
+        "y": 3
+      }
+    ],
+    "obstacles": []
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 8,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    },
+    {
+      "time": 0.65,
+      "mask": 1,
+      "position": {
+        "x": 2.9250000000000007,
+        "y": 0.0
+      }
+    }
+  ],
+  "hits": [
+    {
+      "time": 0.5499999999999999,
+      "goal": 0
+    },
+    {
+      "time": 1.2000000000000004,
+      "goal": 1
+    }
+  ],
+  "duration": 1.2000000000000004,
+  "distance": 5.399999999999999,
+  "playerSpeed": 4.5,
+  "endReason": "all_goals",
+  "completed": true,
+  "finalPosition": {
+    "x": 2.9250000000000007,
+    "y": 2.4750000000000005
+  }
+}

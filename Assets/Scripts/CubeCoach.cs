@@ -10,6 +10,10 @@ namespace CubeCoachGame
         private enum Phase { Playing, Reviewing, Results }
 
         private ArenaView arena;
+        private GameConfig config;
+        private string imagePng;
+        private bool capturing;
+        private string configError;
         private RunSession session;
         private BundledCoach bundledCoach;
         private Review review;
@@ -30,8 +34,15 @@ namespace CubeCoachGame
         private void Start()
         {
             Application.runInBackground = true;
+            try { config = GameConfig.Load(); }
+            catch (Exception exception)
+            {
+                configError = "Could not load game config: " + exception.Message;
+                Debug.LogError(configError);
+                return;
+            }
             arena = new ArenaView(transform);
-            StartLevel(ArenaRules.Practice());
+            StartLevel(config.Practice());
             if (!BundledCoach.IsInstalled)
                 return;
 
@@ -42,7 +53,8 @@ namespace CubeCoachGame
 
         private void StartLevel(Level level)
         {
-            session = new RunSession(level);
+            session = new RunSession(level, config.playerSpeed);
+            imagePng = null;
             arena.ShowLevel(level);
             review = null;
             status = null;
@@ -69,7 +81,7 @@ namespace CubeCoachGame
             session.Step(mask, Time.deltaTime, keyboard?.enterKey.wasPressedThisFrame == true);
             arena.Draw(session);
             if (session.Finished)
-                FinishRun();
+                StartCoroutine(FinishRun());
         }
 
         private void OnApplicationFocus(bool focused)
@@ -78,7 +90,7 @@ namespace CubeCoachGame
                 session?.ReleaseInput();
         }
 
-        private void FinishRun()
+        private IEnumerator FinishRun()
         {
             try
             {
@@ -89,14 +101,57 @@ namespace CubeCoachGame
             {
                 saveError = "Could not save replay. " + exception.Message;
             }
-            StartCoroutine(AskCoach());
+            phase = Phase.Reviewing;
+            capturing = true;
+            yield return new WaitForEndOfFrame();
+            try
+            {
+                if (!Application.isBatchMode)
+                {
+                    var screenshot = ScreenCapture.CaptureScreenshotAsTexture();
+                    try
+                    {
+                        var pixels = ScaleScreenshot(screenshot);
+                        imagePng = Convert.ToBase64String(pixels);
+                        if (savedPath != null)
+                            System.IO.File.WriteAllBytes(System.IO.Path.ChangeExtension(savedPath, ".png"), pixels);
+                    }
+                    finally { Destroy(screenshot); }
+                }
+            }
+            catch (Exception exception) { Debug.LogWarning("Arena screenshot: " + exception.Message); }
+            capturing = false;
+            yield return AskCoach();
+        }
+
+        private static byte[] ScaleScreenshot(Texture2D source)
+        {
+            float scale = Mathf.Min(1f, 768f / Mathf.Max(source.width, source.height));
+            int width = Mathf.Max(40, Mathf.RoundToInt(source.width * scale));
+            int height = Mathf.Max(40, Mathf.RoundToInt(source.height * scale));
+            var previous = RenderTexture.active;
+            var target = RenderTexture.GetTemporary(width, height, 0);
+            var thumbnail = new Texture2D(width, height, TextureFormat.RGB24, false);
+            try
+            {
+                Graphics.Blit(source, target);
+                RenderTexture.active = target;
+                thumbnail.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                return thumbnail.EncodeToPNG();
+            }
+            finally
+            {
+                Destroy(thumbnail);
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(target);
+            }
         }
 
         private IEnumerator AskCoach()
         {
             phase = Phase.Reviewing;
             status = "Local coach is reviewing your run…";
-            string json = JsonUtility.ToJson(session.Replay);
+            string json = JsonUtility.ToJson(new ReviewRequest { run = session.Replay, imagePng = imagePng });
             if (bundledCoach != null)
                 yield return bundledCoach.Review(json, SetStatus, AcceptReview);
             else
@@ -111,7 +166,7 @@ namespace CubeCoachGame
             try
             {
                 var result = JsonUtility.FromJson<Review>(json);
-                if (!Valid(result))
+                if (!ArenaRules.IsValidReview(result))
                 {
                     status = "Coach returned an invalid rating or level.";
                     return;
@@ -131,11 +186,11 @@ namespace CubeCoachGame
             catch (Exception exception) { saveError = "Could not save review. " + exception.Message; }
         }
 
-        public static bool Valid(Review result) => ArenaRules.IsValidReview(result);
-
         private void OnGUI()
         {
-            if (session == null)
+            if (configError != null)
+                GUI.Box(new Rect(12, 12, Mathf.Max(120, Screen.width - 24), 70), configError);
+            if (session == null || capturing)
                 return;
 
             var action = hud.Draw(session, stage, phase == Phase.Reviewing, review, status, saveError);
@@ -143,6 +198,8 @@ namespace CubeCoachGame
             {
                 case CoachHud.Action.NextLevel:
                     stage++;
+                    if (review.nextLevel.obstacles == null)
+                        ArenaRules.PlaceObstacles(review.nextLevel, config.obstacleCount);
                     StartLevel(review.nextLevel);
                     break;
                 case CoachHud.Action.Retry:
@@ -150,7 +207,7 @@ namespace CubeCoachGame
                     break;
                 case CoachHud.Action.Practice:
                     stage = 1;
-                    StartLevel(ArenaRules.Practice());
+                    StartLevel(config.Practice());
                     break;
             }
         }

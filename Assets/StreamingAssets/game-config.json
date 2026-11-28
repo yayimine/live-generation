@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "layout": "random",
+  "playerSpeed": 4.5,
+  "goalCount": 4,
+  "obstacleCount": 4,
+  "level": {
+    "title": "Practice",
+    "description": "Collect the yellow cubes and steer around the gray blocks.",
+    "seconds": 40
+  }
+}

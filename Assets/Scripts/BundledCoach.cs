@@ -16,7 +16,7 @@ namespace CubeCoachGame
 
         internal static bool IsInstalled =>
             !Application.isEditor && Application.platform == RuntimePlatform.OSXPlayer &&
-            Directory.Exists(RuntimePath);
+            File.Exists(Path.Combine(RuntimePath, "run_inkling.py"));
 
         private Process process;
         private ConcurrentQueue<string> replies;
@@ -39,16 +39,14 @@ namespace CubeCoachGame
             var info = new ProcessStartInfo
             {
                 FileName = Path.Combine(RuntimePath, "python/bin/python3.12"),
-                Arguments = "-sBu server.py --stdio --model model --adapter adapter",
+                Arguments = "-sBu run_inkling.py --stdio",
                 WorkingDirectory = RuntimePath,
                 UseShellExecute = false,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            info.EnvironmentVariables["PYTHONPATH"] = Path.Combine(RuntimePath, "packages");
-            info.EnvironmentVariables["HF_HUB_OFFLINE"] = "1";
-            info.EnvironmentVariables["TRANSFORMERS_OFFLINE"] = "1";
+            info.EnvironmentVariables.Remove("PYTHONPATH");
             info.EnvironmentVariables.Remove("PYTHONHOME");
             var child = new Process { StartInfo = info };
             child.OutputDataReceived += (_, args) =>
@@ -92,7 +90,7 @@ namespace CubeCoachGame
             if (!ready)
             {
                 onStatus("Loading the local model…");
-                yield return WaitForLine(120, line =>
+                yield return WaitForLine(155, line =>
                 {
                     ready = JsonUtility.FromJson<Message>(line)?.ready == true;
                 }, onStatus);
@@ -177,7 +175,10 @@ namespace CubeCoachGame
             try
             {
                 if (!child.HasExited)
-                    child.Kill();
+                {
+                    using var signal = Process.Start(new ProcessStartInfo("/bin/kill", "-TERM " + child.Id)
+                        { UseShellExecute = false });
+                }
             }
             catch (InvalidOperationException)
             {

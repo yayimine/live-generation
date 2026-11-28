@@ -1,6 +1,8 @@
 {
-  "repo": "Qwen/Qwen2.5-0.5B-Instruct",
-  "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
-  "path": "models/qwen2.5-0.5b-instruct",
+  "repo": "unsloth/Inkling-2-Mini-GGUF",
+  "revision": "8078d149286eec7193795413b9e0643da6d11fa1",
+  "path": "models/inkling-2-mini",
+  "weights": "Inkling-2-Mini-UD-Q2_K_XL.gguf",
+  "projector": "mmproj-F16.gguf",
   "license": "apache-2.0"
 }

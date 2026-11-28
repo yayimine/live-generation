@@ -1,0 +1,48 @@
+{
+  "id": "win-slow",
+  "level": {
+    "title": "win-slow",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": 3,
+        "y": 0
+      }
+    ],
+    "obstacles": []
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 0,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    },
+    {
+      "time": 20.500000000000156,
+      "mask": 8,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    }
+  ],
+  "hits": [
+    {
+      "time": 21.050000000000164,
+      "goal": 0
+    }
+  ],
+  "duration": 21.050000000000164,
+  "distance": 2.4750000000000005,
+  "playerSpeed": 4.5,
+  "endReason": "all_goals",
+  "completed": true,
+  "finalPosition": {
+    "x": 2.4750000000000005,
+    "y": 0.0
+  }
+}

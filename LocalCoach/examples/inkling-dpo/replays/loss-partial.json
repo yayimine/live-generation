@@ -1,0 +1,56 @@
+{
+  "id": "loss-partial",
+  "level": {
+    "title": "loss-partial",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": 3,
+        "y": 0
+      },
+      {
+        "x": -3,
+        "y": 2
+      },
+      {
+        "x": 3,
+        "y": -3
+      }
+    ],
+    "obstacles": []
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 8,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    },
+    {
+      "time": 0.65,
+      "mask": 0,
+      "position": {
+        "x": 2.9250000000000007,
+        "y": 0.0
+      }
+    }
+  ],
+  "hits": [
+    {
+      "time": 0.5499999999999999,
+      "goal": 0
+    }
+  ],
+  "duration": 0.65,
+  "distance": 2.9250000000000007,
+  "playerSpeed": 4.5,
+  "endReason": "enter",
+  "completed": false,
+  "finalPosition": {
+    "x": 2.9250000000000007,
+    "y": 0.0
+  }
+}

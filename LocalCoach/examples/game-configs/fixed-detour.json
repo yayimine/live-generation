@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "layout": "fixed",
+  "playerSpeed": 4.5,
+  "level": {
+    "title": "Detour drill",
+    "description": "Steer around the center block to reach the right goal, then return for the left goal.",
+    "seconds": 35,
+    "goals": [{"x": 6, "y": 0}, {"x": -6, "y": 2}],
+    "obstacles": [{"x": 3, "y": 0}, {"x": -3, "y": -2}]
+  }
+}

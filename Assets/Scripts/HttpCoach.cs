@@ -25,7 +25,7 @@ namespace CubeCoachGame
             if (request.result == UnityWebRequest.Result.Success)
                 onReply(request.downloadHandler.text);
             else
-                onStatus("Local coach unavailable. Start LocalCoach/server.py, then retry. " +
+                onStatus("Local coach unavailable. Start the coach in Studio, then retry. " +
                     request.error + " " + request.downloadHandler.text);
         }
 

@@ -1,0 +1,43 @@
+{
+  "id": "loss-early-exit",
+  "level": {
+    "title": "loss-early-exit",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": -3,
+        "y": 0
+      }
+    ],
+    "obstacles": []
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 8,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    },
+    {
+      "time": 0.39999999999999997,
+      "mask": 0,
+      "position": {
+        "x": 1.8000000000000003,
+        "y": 0.0
+      }
+    }
+  ],
+  "hits": [],
+  "duration": 0.39999999999999997,
+  "distance": 1.8000000000000003,
+  "playerSpeed": 4.5,
+  "endReason": "enter",
+  "completed": false,
+  "finalPosition": {
+    "x": 1.8000000000000003,
+    "y": 0.0
+  }
+}

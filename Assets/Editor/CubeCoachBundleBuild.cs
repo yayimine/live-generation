@@ -35,16 +35,18 @@ internal sealed class CubeCoachBundleBuild : IPostprocessBuildWithReport
         if (Application.platform != RuntimePlatform.OSXEditor)
             throw new BuildFailedException("Build the staged Cube Coach runtime from macOS.");
 
-        foreach (var file in new[] { "python/bin/python3.12", "server.py", "model/config.json",
-                                    "adapter/adapter_config.json", "adapter/adapter_model.safetensors" })
+        foreach (var file in new[] { "python/bin/python3.12", "run_inkling.py",
+                                    "models/inkling-2-mini/runtime/llama/llama-server",
+                                    "models/inkling-2-mini/Inkling-2-Mini-UD-Q2_K_XL.gguf",
+                                    "models/inkling-2-mini/mmproj-F16.gguf" })
         {
             if (!File.Exists(Path.Combine(source, file)))
-                throw new BuildFailedException("Incomplete Cube Coach runtime. Missing " + file);
+                throw new BuildFailedException("Incomplete Inkling runtime. Missing " + file);
         }
 
-        Run("/usr/bin/ditto", Quote(source) + " " + Quote(target));
+        Run("/bin/cp", "-cR " + Quote(source) + " " + Quote(target));
         Sign(app);
-        Debug.Log("Packaged the Cube Coach runtime, model, and adapter into " + app);
+        Debug.Log("Packaged the Inkling runtime, weights, and vision projector into " + app);
     }
 
     private static void Sign(string app)

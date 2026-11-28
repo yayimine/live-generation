@@ -1,0 +1,40 @@
+{
+  "id": "win-direct",
+  "level": {
+    "title": "win-direct",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": 3,
+        "y": 0
+      }
+    ],
+    "obstacles": []
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 8,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    }
+  ],
+  "hits": [
+    {
+      "time": 0.5499999999999999,
+      "goal": 0
+    }
+  ],
+  "duration": 0.5499999999999999,
+  "distance": 2.4750000000000005,
+  "playerSpeed": 4.5,
+  "endReason": "all_goals",
+  "completed": true,
+  "finalPosition": {
+    "x": 2.4750000000000005,
+    "y": 0.0
+  }
+}

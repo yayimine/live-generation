@@ -19,8 +19,8 @@ namespace CubeCoachGame
     public class Level
     {
         public string title, description;
-        public float seconds = 40;
-        public Point[] goals;
+        public float seconds;
+        public Point[] goals, obstacles;
     }
 
     [Serializable]
@@ -46,16 +46,25 @@ namespace CubeCoachGame
         public List<InputEvent> inputs = new();
         public List<Hit> hits = new();
         public float duration, distance;
+        public float playerSpeed;
         public string endReason;
         public bool completed;
         public Point finalPosition;
     }
 
     [Serializable]
+    internal sealed class ReviewRequest
+    {
+        public Run run;
+        public string imagePng;
+        public bool generateLevel = true;
+    }
+
+    [Serializable]
     public class Review
     {
         public int rating;
-        public string feedback, source;
+        public string feedback, source, notice;
         public Level nextLevel;
     }
 }

@@ -1,0 +1,35 @@
+{
+  "id": "loss-no-movement",
+  "level": {
+    "title": "loss-no-movement",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": 3,
+        "y": 0
+      }
+    ],
+    "obstacles": []
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 0,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    }
+  ],
+  "hits": [],
+  "duration": 40.04999999999986,
+  "distance": 0.0,
+  "playerSpeed": 4.5,
+  "endReason": "timeout",
+  "completed": false,
+  "finalPosition": {
+    "x": 0.0,
+    "y": 0.0
+  }
+}

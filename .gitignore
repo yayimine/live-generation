@@ -114,6 +114,7 @@ InitTestScene*.unity*
 /[Aa]ssets/[Ss]ceneDependencyCache*
 
 /Cube Coach Studio/
+/.cube-studio-build-*/
 
 # Local machine metadata and private configuration
 .DS_Store

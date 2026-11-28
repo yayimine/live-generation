@@ -1,0 +1,61 @@
+{
+  "id": "win-block-detour",
+  "level": {
+    "title": "win-block-detour",
+    "description": "Collect every yellow goal.",
+    "seconds": 40,
+    "goals": [
+      {
+        "x": 6,
+        "y": 0
+      }
+    ],
+    "obstacles": [
+      {
+        "x": 3,
+        "y": 0
+      }
+    ]
+  },
+  "inputs": [
+    {
+      "time": 0.0,
+      "mask": 1,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    },
+    {
+      "time": 0.3,
+      "mask": 8,
+      "position": {
+        "x": 0.0,
+        "y": 1.35
+      }
+    },
+    {
+      "time": 1.6500000000000008,
+      "mask": 4,
+      "position": {
+        "x": 6.0749999999999975,
+        "y": 1.35
+      }
+    }
+  ],
+  "hits": [
+    {
+      "time": 1.850000000000001,
+      "goal": 0
+    }
+  ],
+  "duration": 1.850000000000001,
+  "distance": 8.324999999999994,
+  "playerSpeed": 4.5,
+  "endReason": "all_goals",
+  "completed": true,
+  "finalPosition": {
+    "x": 6.0749999999999975,
+    "y": 0.45000000000000007
+  }
+}

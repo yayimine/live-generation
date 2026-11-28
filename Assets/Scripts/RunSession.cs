@@ -6,7 +6,6 @@ namespace CubeCoachGame
     // Owns movement and replay events independently of rendering and input devices.
     internal sealed class RunSession
     {
-        private const float Speed = 4.5f;
         private const float ContactRange = (ArenaRules.PlayerSize + ArenaRules.GoalSize) / 2;
         internal const int Up = 1, Left = 2, Down = 4, Right = 8;
 
@@ -18,9 +17,9 @@ namespace CubeCoachGame
         internal float Elapsed { get; private set; }
         internal bool Finished => Replay.endReason != null;
 
-        internal RunSession(Level level)
+        internal RunSession(Level level, float speed)
         {
-            Replay = new Run { id = Guid.NewGuid().ToString("N"), level = level };
+            Replay = new Run { id = Guid.NewGuid().ToString("N"), level = level, playerSpeed = speed };
             collected = new bool[level.goals.Length];
         }
 
@@ -41,11 +40,16 @@ namespace CubeCoachGame
 
             var direction = new Vector2(
                 Axis(mask, Right, Left), Axis(mask, Up, Down)).normalized;
-            var next = Position + direction * Speed * step;
+            var next = Position + direction * Replay.playerSpeed * step;
             const float limitX = ArenaRules.HalfWidth - ArenaRules.PlayerSize / 2;
             const float limitY = ArenaRules.HalfHeight - ArenaRules.PlayerSize / 2;
             next.x = Mathf.Clamp(next.x, -limitX, limitX);
             next.y = Mathf.Clamp(next.y, -limitY, limitY);
+            // Resolve the axes separately so the player can slide along blocks.
+            if (Blocked(next.x, Position.y))
+                next.x = Position.x;
+            if (Blocked(next.x, next.y))
+                next.y = Position.y;
             Replay.distance += Vector2.Distance(Position, next);
             Position = next;
 
@@ -69,6 +73,18 @@ namespace CubeCoachGame
             Replay.completed = completed;
             Replay.endReason = completed ? "all_goals" : timedOut ? "timeout" : "enter";
             Replay.finalPosition = new Point(Position.x, Position.y);
+        }
+
+        private bool Blocked(float x, float y)
+        {
+            var obstacles = Replay.level.obstacles;
+            if (obstacles == null)
+                return false;
+            const float clearance = (ArenaRules.PlayerSize + ArenaRules.ObstacleSize) / 2;
+            foreach (var obstacle in obstacles)
+                if (Mathf.Abs(x - obstacle.x) < clearance && Mathf.Abs(y - obstacle.y) < clearance)
+                    return true;
+            return false;
         }
 
         private void RecordInput(int mask)

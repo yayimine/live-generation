@@ -8,3 +8,5 @@ macos-runtime/
 .python/
 data/
 training-environment.txt
+
+.training-venv/

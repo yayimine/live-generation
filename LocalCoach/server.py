@@ -5,19 +5,19 @@ import os
 import queue
 import sys
 import threading
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from protocol import messages, validate_review
+from inkling_judge import request_rating
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model', required=True, help='Local instruct-model directory')
-    parser.add_argument('--adapter', help='Local PEFT LoRA directory, trained on the same base')
-    parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--context', type=int, default=8192)
-    parser.add_argument('--stdio', action='store_true', help='Exchange JSON lines with a parent process')
-    parser.add_argument('--check-model', action='store_true', help='Load the model and adapter, then exit')
+    parser.add_argument("--inkling-port", required=True, type=int)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--stdio", action="store_true")
     args = parser.parse_args()
+    if not 1 <= args.inkling_port <= 65535:
+        parser.error("--inkling-port must be between 1 and 65535")
     if args.stdio:
         replies = sys.stdout
         sys.stdout = sys.stderr
@@ -30,38 +30,16 @@ def main():
             os._exit(0)
 
         threading.Thread(target=read_requests, daemon=True).start()
-    import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-    device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
-    tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
-    model = AutoModelForCausalLM.from_pretrained(args.model, local_files_only=True,
-        torch_dtype=torch.float32 if device == 'cpu' else torch.float16).to(device)
-    if args.adapter:
-        from peft import PeftModel
-        model = PeftModel.from_pretrained(model, args.adapter, local_files_only=True)
-    model.eval()
-    if args.check_model:
-        return
-    context = min(args.context, getattr(model.config, 'max_position_embeddings', args.context))
-    source = 'local LoRA model' if args.adapter else 'local base model (no LoRA adapter)'
+    source, device = "Inkling 2 Mini (image + text)", "local llama.cpp"
 
-    def review(run):
-        if not isinstance(run, dict) or not all(k in run for k in ('inputs','hits','level','duration')):
-            raise ValueError('missing gameplay data')
-        prompt = tokenizer.apply_chat_template(messages(run), tokenize=False, add_generation_prompt=True)
-        tokens = tokenizer(prompt, return_tensors='pt', add_special_tokens=False).to(device)
-        if tokens.input_ids.shape[1] + 650 > context:
-            raise ValueError('Full replay exceeds context. Use a larger context/model; replay was not truncated.')
-        with torch.inference_mode():
-            output = model.generate(**tokens, max_new_tokens=650, do_sample=False,
-                                    pad_token_id=tokenizer.eos_token_id)
-        raw = tokenizer.decode(output[0, tokens.input_ids.shape[1]:], skip_special_tokens=True).strip()
-        # Permit a markdown fence, but never silently repair gameplay geometry.
-        if raw.startswith('```'):
-            raw = raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
-        result = validate_review(json.loads(raw))
-        result['source'] = source
-        return result
+    def review(payload):
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a replay JSON object.")
+        run = payload.get("run", payload)
+        if not isinstance(run, dict) or not all(key in run for key in ("inputs", "hits", "level", "duration", "completed")):
+            raise ValueError("Missing gameplay data.")
+        return request_rating(run, payload.get("imagePng"), args.inkling_port,
+                              payload.get("generateLevel") is True)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, value):
@@ -83,7 +61,7 @@ def main():
                 return self.reply(404, {'error': 'unknown route'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if not 0 < size <= 2_000_000:
+                if not 0 < size <= 4_000_000:
                     raise ValueError('invalid payload size')
                 run = json.loads(self.rfile.read(size))
                 self.reply(200, review(run))

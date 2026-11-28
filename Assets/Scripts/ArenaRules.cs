@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CubeCoachGame
@@ -9,24 +10,63 @@ namespace CubeCoachGame
         internal const float PlayerSize = 0.64f;
         internal const float GoalSize = 0.68f;
 
-        internal static Level Practice() => new Level
+        internal const float ObstacleSize = 1.4f;
+
+        internal static Point[] RandomGoals(int count)
         {
-            title = "First contact",
-            description = "Collect every yellow cube. Find a clean route through the arena.",
-            seconds = 40,
-            goals = new[] { new Point(-5, 2), new Point(5, 3), new Point(5, -3), new Point(-4, -3) }
-        };
+            var candidates = new List<Point>();
+            for (int x = -8; x <= 8; x += 2)
+            for (int y = -4; y <= 4; y += 2)
+                if (x != 0 || y != 0)
+                    candidates.Add(new Point(x, y));
+
+            return Sample(candidates, count);
+        }
+
+        internal static void PlaceObstacles(Level level, int count)
+        {
+            // Centers are 3 units apart, leaving open corridors around every block.
+            var candidates = new List<Point>();
+            for (int x = -6; x <= 6; x += 3)
+            for (int y = -3; y <= 3; y += 3)
+            {
+                if (x == 0 && y == 0)
+                    continue;
+                if (System.Array.Exists(level.goals, goal =>
+                    Mathf.Abs(goal.x - x) < 1.45f && Mathf.Abs(goal.y - y) < 1.45f))
+                    continue;
+                candidates.Add(new Point(x, y));
+            }
+            level.obstacles = Sample(candidates, count);
+        }
+
+        private static Point[] Sample(List<Point> candidates, int count)
+        {
+            var selected = new Point[Mathf.Min(count, candidates.Count)];
+            for (int i = 0; i < selected.Length; i++)
+            {
+                int index = Random.Range(0, candidates.Count);
+                selected[i] = candidates[index];
+                candidates.RemoveAt(index);
+            }
+            return selected;
+        }
 
         internal static bool IsValidReview(Review review)
         {
-            if (review == null || review.rating < 1 || review.rating > 10 ||
-                string.IsNullOrWhiteSpace(review.feedback))
+            if (review == null || review.rating < 1 || review.rating > 10)
                 return false;
 
             var level = review.nextLevel;
-            if (level == null || string.IsNullOrWhiteSpace(level.title) ||
-                string.IsNullOrWhiteSpace(level.description) || !IsFinite(level.seconds) ||
-                level.seconds < 15 || level.seconds > 90 ||
+            if (level == null)
+                return string.IsNullOrWhiteSpace(review.feedback);
+            return !string.IsNullOrWhiteSpace(review.feedback) && IsValidLevel(level);
+        }
+
+        internal static bool IsValidLevel(Level level)
+        {
+            if (string.IsNullOrWhiteSpace(level.title) || string.IsNullOrWhiteSpace(level.description) ||
+                !(level.seconds >= 15 && level.seconds <= 90) ||
                 level.goals == null || level.goals.Length < 1 || level.goals.Length > 8)
                 return false;
 
@@ -49,6 +89,23 @@ namespace CubeCoachGame
                 }
             }
 
+            var blocks = level.obstacles ?? System.Array.Empty<Point>();
+            if (blocks.Length > 5)
+                return false;
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                var block = blocks[i];
+                if (block == null || !IsFinite(block.x) || !IsFinite(block.y) ||
+                    Mathf.Abs(block.x) > 6 || Mathf.Abs(block.y) > 3 ||
+                    (Mathf.Abs(block.x) < 1.45f && Mathf.Abs(block.y) < 1.45f))
+                    return false;
+                foreach (var goal in level.goals)
+                    if (Mathf.Abs(goal.x - block.x) < 1.45f && Mathf.Abs(goal.y - block.y) < 1.45f)
+                        return false;
+                for (int j = 0; j < i; j++)
+                    if (Mathf.Abs(block.x - blocks[j].x) < 3 && Mathf.Abs(block.y - blocks[j].y) < 3)
+                        return false;
+            }
             return true;
         }
 

@@ -1,67 +1,54 @@
-"""Stage a relocatable coach runtime for Apple Silicon Unity builds."""
+"""Stage the Inkling runtime for an Apple Silicon Unity build."""
 import argparse
-import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
 import tempfile
 
+from run_inkling import MODEL_DIR, WEIGHTS, PROJECTOR
+
+ROOT = Path(__file__).resolve().parent
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', required=True, type=Path)
-    parser.add_argument('--adapter', required=True, type=Path)
+    parser.add_argument("--weights", type=Path, default=MODEL_DIR / WEIGHTS)
+    parser.add_argument("--projector", type=Path, default=MODEL_DIR / PROJECTOR)
+    parser.add_argument("--runtime", type=Path, default=next((MODEL_DIR / "runtime").glob("*/llama-server"), None))
+    parser.add_argument("--python-home", type=Path, required=True,
+                        help="An Apple Silicon standalone Python 3.12 installation, not a virtual environment")
     args = parser.parse_args()
-    if platform.system() != 'Darwin' or platform.machine() != 'arm64':
-        parser.error('Run this on Apple Silicon macOS using native arm64 Python.')
-    if not shutil.which('uv'):
-        parser.error('Install uv on the build machine first: https://docs.astral.sh/uv/')
-    if not (args.model / 'config.json').is_file() or not any(args.model.glob('*.safetensors')):
-        parser.error('--model must point to local Transformers weights with config.json and safetensors.')
-    if not (args.adapter / 'adapter_config.json').is_file() or not (args.adapter / 'adapter_model.safetensors').is_file():
-        parser.error('--adapter must point to a trained PEFT adapter with safetensors weights.')
-
-    root = Path(__file__).resolve().parent
-    destination = root / 'macos-runtime'
+    python = args.python_home / "bin/python3.12"
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        parser.error("Run on Apple Silicon macOS.")
+    if not python.is_file() or not (args.python_home / "lib/python3.12/encodings").is_dir():
+        parser.error("--python-home must contain standalone Python 3.12 and its standard library.")
+    if args.runtime is None or not all(path.is_file() for path in (args.runtime, args.weights, args.projector)):
+        parser.error("Install the Inkling weights, vision projector and llama-server first.")
+    destination = ROOT / "macos-runtime"
     if destination.exists():
-        parser.error(f'Move the existing {destination} aside before preparing a replacement.')
-    for source in (args.model.resolve(), args.adapter.resolve()):
-        if source == root or source in root.parents:
-            parser.error('Supply dedicated model and adapter directories outside the staging root.')
-
-    with tempfile.TemporaryDirectory(prefix='.macos-prepare-', dir=root) as temp:
-        temp = Path(temp)
-        env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(temp / 'interpreters'),
-                   UV_PYTHON_INSTALL_BIN='false')
-        subprocess.run(['uv', '--no-cache', 'python', 'install', '3.12', '--no-bin'],
-                       env=env, check=True)
-        runtime = temp / 'runtime'
-        runtime.mkdir()
-        interpreter, = (temp / 'interpreters').glob('cpython-3.12*-macos-aarch64-*')
-        interpreter.rename(runtime / 'python')
-        python = runtime / 'python/bin/python3.12'
-        subprocess.run(['uv', '--no-cache', 'pip', 'install', '--python', str(python),
-                        '--target', str(runtime / 'packages'), '--only-binary', ':all:',
-                        '-r', str(root / 'requirements.txt')], check=True)
-        # Console scripts installed by uv can contain absolute shebangs. The game only imports packages.
-        shutil.rmtree(runtime / 'packages/bin', ignore_errors=True)
-        for filename in ('server.py', 'protocol.py'):
-            shutil.copy2(root / filename, runtime)
-        for name, source in (('model', args.model), ('adapter', args.adapter)):
-            shutil.copytree(source, runtime / name,
-                            ignore=shutil.ignore_patterns('.git', '.cache', 'checkpoint-*'))
-
-        relocated = temp / 'relocated runtime'
-        runtime.rename(relocated)
-        env = dict(os.environ, PYTHONPATH=str(relocated / 'packages'), HF_HUB_OFFLINE='1')
-        env.pop('PYTHONHOME', None)
-        subprocess.run([str(relocated / 'python/bin/python3.12'), '-sB', 'server.py',
-                        '--model', 'model', '--adapter', 'adapter', '--check-model'],
-                       cwd=relocated, env=env, check=True)
-        relocated.rename(destination)
-    print(f'Coach staged at {destination}. Build macOS in Unity to include it.')
+        parser.error("Move the current macos-runtime folder aside before staging a replacement.")
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".macos-prepare-") as folder:
+        staged = Path(folder) / "runtime"
+        staged.mkdir()
+        shutil.copytree(args.python_home, staged / "python", symlinks=True)
+        model = staged / "models/inkling-2-mini"
+        runtime = model / "runtime" / "llama"
+        runtime.mkdir(parents=True)
+        for path in args.runtime.parent.iterdir():
+            if path == args.runtime or path.suffix == ".dylib" or path.name in {"LICENSE", "ggml-metal-tuning"}:
+                shutil.copy2(path, runtime / ("llama-server" if path == args.runtime else path.name), follow_symlinks=False)
+        for source, name in ((args.weights, WEIGHTS), (args.projector, PROJECTOR)):
+            subprocess.run(["/bin/cp", "-c", str(source.resolve()), str(model / name)], check=True)
+        for name in ("run_inkling.py", "server.py", "inkling_judge.py", "arena_image.py",
+                     "protocol.py", "run_metrics.py", "game_config.py"):
+            shutil.copy2(ROOT / name, staged / name)
+        subprocess.run([str(staged / "python/bin/python3.12"), "-sB", str(staged / "run_inkling.py"), "--help"],
+                       cwd=staged, stdout=subprocess.DEVNULL, check=True)
+        staged.rename(destination)
+    print(f"Staged Inkling at {destination}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

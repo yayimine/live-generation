@@ -1,8 +1,8 @@
 # Inkling 2 Mini game judge
 
 Open **Cube Coach Studio**, choose **Game config…** to switch layouts, and use
-**Play & collect…** to play. The default Lantern Maze has six ordered beacons, moving patrols, and a
-60-second timer. Classic randomized rounds still target a 20-second clear. With **Continue automatically** enabled, Studio starts the prepared
+**Play & collect…** to play. The default playtest uses generated maze layouts with ordered beacons, moving patrols,
+and a 90-second time limit. Classic randomized rounds still target a 20-second clear. With **Continue automatically** enabled, Studio starts the prepared
 round after saving. **Ask Inkling** forecasts the active arena during play. Use **Start coach** to load Inkling ahead of time. **Coach options**
 lets you select a fine-tuned Inkling GGUF.
 
@@ -38,7 +38,8 @@ build, run the player executable with `--game-config /path/to/game.json`.
 Use the [fixed layout example](examples/game-configs/fixed-detour.json) to
 reproduce the same arena in either game.
 
-Set `version` to 1. Choose `layout` as `maze`, `random`, or `fixed`. In maze mode, the seed defines the
+Set `version` to 1. Choose `layout` as `inkling`, `maze`, `random`, or `fixed`. The `inkling` mode
+requests live map generation. For a legacy seeded maze, the seed defines the
 walls, patrol phases, and beacon order. To play a fixed maze, use compact
 `{"v":1,"m":1357,"p":1.35,"s":60}`. Set `playerSpeed`
 between 1 and 8 and give `level` a title, a description, and 15–90 seconds.

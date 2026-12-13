@@ -5,6 +5,6 @@
   "level": {
     "title": "Lantern Maze",
     "description": "Follow the lit beacons. Dodge the patrols.",
-    "seconds": 60
+    "seconds": 90
   }
 }

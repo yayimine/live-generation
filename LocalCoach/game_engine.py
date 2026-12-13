@@ -58,7 +58,9 @@ class Run:
             max(abs(self.x - x), abs(self.y - y)) < 0.63 for x, y in self.enemies()
         ):
             self.enemy_hits += 1
-            self.stunned_until = self.elapsed + 0.85
+            self.x = self.y = 0.0
+            self.inputs.append({"time": self.elapsed, "mask": mask, "position": point(0, 0)})
+            self.stunned_until = self.elapsed + 0.35
             self.protected_until = self.elapsed + 1.8
         next_goal = len(self.hits)
         for index, goal in enumerate(self.level["goals"]):

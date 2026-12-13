@@ -120,7 +120,7 @@ def forecast_prompt(level, speed, history, hint):
         'Predict seconds to collect all goals in the pictured, unplayed arena. Cyan is spawn, '
         'yellow goals, gray blocks. Layout g and b are flat x,y pairs. '
         + ('Maze m has six ordered beacons, staggered walls and red moving patrols. '
-           'Patrol contacts briefly stun the player. ' if level.get('mazeSeed') else '')
+           'Patrol contacts send the player back to spawn. Collected goals stay collected. ' if level.get('mazeSeed') else '')
         + 'History oldest first '
         'is [seconds,hits,goals,blocks,speed,distance,cleared]. Incomplete runs are attempts, '
         'not completion times. Start with directRouteSeconds and adjust for past pace. Return only {"t":N}, '

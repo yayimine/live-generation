@@ -32,7 +32,7 @@ namespace CubeCoachGame
             string title = level.design?.title ?? (level.mazeSeed > 0 ? "LANTERN MAZE" : "CUBE COACH");
             string help = level.mazeSeed > 0 ? "WASD MOVE / ENTER FINISH / FOLLOW THE LIT BEACON" :
                 "WASD MOVE / ENTER FINISH / COLLECT THE GOALS";
-            string notice = saveError ?? (session.Stunned ? "HIT! PATROL STUN" : status) ?? "";
+            string notice = saveError ?? (session.Stunned ? "HIT! BACK TO SPAWN" : status) ?? "";
             Print(0, title, 12, 10, scale * 2);
             Print(1, $"LEVEL {stage:00}  GOALS {run.hits.Count}/{level.goals.Length}  {remaining / 60}:{remaining % 60:00}  HITS {run.enemyHits}",
                 12, 28 + scale * 6, scale);

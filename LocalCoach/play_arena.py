@@ -224,8 +224,11 @@ class PlayArena:
         if self.run and not self.run.reason:
             now = time.monotonic()
             position = (self.run.x, self.run.y)
+            enemy_hits = self.run.enemy_hits
             self.run.step(self.mask, now - self.previous)
             self.previous = now
+            if self.run.enemy_hits > enemy_hits:
+                self.feedback.replace("Patrol hit. Back at spawn. Collected beacons are kept.")
             if self.run.reason:
                 self.save_run()
             if self.run.maze_seed or position != (self.run.x, self.run.y):

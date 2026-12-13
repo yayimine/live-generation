@@ -76,7 +76,10 @@ namespace CubeCoachGame
                     if (Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.y)) >= 0.63f)
                         continue;
                     Replay.enemyHits++;
-                    stunnedUntil = Elapsed + 0.85f;
+                    Position = Vector2.zero;
+                    lastMask = -1;
+                    RecordInput(mask);
+                    stunnedUntil = Elapsed + 0.35f;
                     protectedUntil = Elapsed + 1.8f;
                     break;
                 }

@@ -4,6 +4,9 @@ Cube Coach is a local-first, top-down map workshop and Unity playtest game.
 Build a map in Studio, place ordered beacons and moving patrols, and ask
 Inkling to review the map's visual quality.
 
+Use the [project guideline](PROJECT-GUIDE.md) for design decisions, runtime
+boundaries, performance targets, and release checks.
+
 ## Design and playtest
 
 - **Map workshop** turns a text brief into an editable map with **Generate map**.
@@ -21,7 +24,9 @@ Inkling to review the map's visual quality.
 The default game requests a new map from Inkling while you play. Rounds
 use a procedural map during startup or if generation has yet to finish.
 The default player speed is 2.4 units per second. Custom configs set their own
-speed.
+speed. The default round has a 90-second time limit, independent of the
+estimated clear time. A patrol hit sends you back to spawn. Collected
+beacons stay collected and the clock keeps running.
 
 Inkling emits a compact recipe such as
 `{"n":"Lantern Gate","p":0,"w":"BdjQ","g":"ahrse","e":"CMpu"}`.

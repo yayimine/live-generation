@@ -41,8 +41,8 @@ def main():
                 shutil.copy2(path, runtime / ("llama-server" if path == args.runtime else path.name), follow_symlinks=False)
         for source, name in ((args.weights, WEIGHTS), (args.projector, PROJECTOR)):
             subprocess.run(["/bin/cp", "-c", str(source.resolve()), str(model / name)], check=True)
-        for name in ("run_inkling.py", "server.py", "inkling_judge.py", "arena_image.py",
-                     "protocol.py", "run_metrics.py", "game_config.py"):
+        for name in ("run_inkling.py", "server.py", "inkling_judge.py", "arena_image.py", "pixel_art.py", "maze.py",
+                     "protocol.py", "run_metrics.py", "game_config.py", "time_forecast.py", "coach_paths.py"):
             shutil.copy2(ROOT / name, staged / name)
         subprocess.run([str(staged / "python/bin/python3.12"), "-sB", str(staged / "run_inkling.py"), "--help"],
                        cwd=staged, stdout=subprocess.DEVNULL, check=True)

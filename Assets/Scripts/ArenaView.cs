@@ -7,24 +7,23 @@ namespace CubeCoachGame
 {
     internal sealed class ArenaView : IDisposable
     {
-        private static readonly Color Cyan = new(0.25f, 0.9f, 0.85f);
-        private static readonly Color Gold = new(1f, 0.79f, 0.23f);
-        private static readonly Color Grid = new(0.10f, 0.15f, 0.20f);
-
         private readonly Transform root;
         private readonly Texture2D texture;
-        private readonly Sprite square;
-        private readonly Transform player;
-        private readonly List<GameObject> goals = new();
+        private readonly Sprite[] sprites = new Sprite[6];
+        private readonly SpriteRenderer player;
+        private readonly List<SpriteRenderer> goals = new();
         private readonly List<GameObject> obstacles = new();
+        private readonly List<Transform> enemies = new();
+        private readonly Camera camera;
         private int shownHits;
+        private bool pulseGoals;
 
         internal ArenaView(Transform parent)
         {
             root = new GameObject("Arena").transform;
             root.SetParent(parent, false);
 
-            var camera = Camera.main;
+            camera = Camera.main;
             if (camera == null)
             {
                 camera = new GameObject("Camera").AddComponent<Camera>();
@@ -35,41 +34,39 @@ namespace CubeCoachGame
             camera.transform.position = new Vector3(0, 0, -10);
             camera.backgroundColor = new Color(0.035f, 0.055f, 0.09f);
 
-            texture = new Texture2D(1, 1);
-            texture.SetPixel(0, 0, Color.white);
-            texture.Apply();
-            square = Sprite.Create(texture, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f), 1);
-
-            const int width = ArenaRules.HalfWidth;
-            const int height = ArenaRules.HalfHeight;
-            for (int x = -width; x <= width; x++)
-                Box("Grid", new Vector2(x, 0), new Vector2(0.015f, height * 2), Grid);
-            for (int y = -height; y <= height; y++)
-                Box("Grid", new Vector2(0, y), new Vector2(width * 2, 0.015f), Grid);
-            foreach (int side in new[] { -1, 1 })
+            const int tile = PixelArt.Tile;
+            texture = new Texture2D(PixelArt.Width, tile, TextureFormat.RGBA32, false)
             {
-                Box("Border", new Vector2(0, side * (height + 0.12f)),
-                    new Vector2(width * 2 + 0.2f, 0.04f), Cyan);
-                Box("Border", new Vector2(side * (width + 0.12f), 0),
-                    new Vector2(0.04f, height * 2 + 0.2f), Cyan);
-            }
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            for (int i = 0; i < sprites.Length; i++)
+                sprites[i] = Sprite.Create(texture, new Rect(i * tile, 0, tile, tile),
+                    new Vector2(0.5f, 0.5f), tile, 0, SpriteMeshType.FullRect);
 
-            player = Box("Player", Vector2.zero, Vector2.one * ArenaRules.PlayerSize, Cyan, 3).transform;
+            var floor = Box("Tiled floor", Vector2.zero, 1, 0).GetComponent<SpriteRenderer>();
+            floor.drawMode = SpriteDrawMode.Tiled;
+            floor.size = new Vector2(ArenaRules.HalfWidth * 2, ArenaRules.HalfHeight * 2);
+            player = Box("Player", Vector2.zero, ArenaRules.PlayerSize, 3, 5).GetComponent<SpriteRenderer>();
         }
 
-        internal void ShowLevel(Level level)
+        internal void ShowLevel(Level level, Color32[] pixels)
         {
+            texture.SetPixels32(pixels);
+            texture.Apply(false);
+            pulseGoals = (level.visualStyle & PixelArt.GoalCue) != 0;
             foreach (var goal in goals)
             {
-                goal.SetActive(false);
-                Object.Destroy(goal);
+                goal.gameObject.SetActive(false);
+                Object.Destroy(goal.gameObject);
             }
             goals.Clear();
+            enemies.Clear();
 
             foreach (var point in level.goals)
             {
                 goals.Add(Box("Yellow goal", new Vector2(point.x, point.y),
-                    Vector2.one * ArenaRules.GoalSize, Gold, 2));
+                    ArenaRules.GoalSize, 2).GetComponent<SpriteRenderer>());
             }
 
             foreach (var obstacle in obstacles)
@@ -82,38 +79,75 @@ namespace CubeCoachGame
             {
                 foreach (var point in level.obstacles)
                     obstacles.Add(Box("Obstacle", new Vector2(point.x, point.y),
-                        Vector2.one * ArenaRules.ObstacleSize, new Color(0.40f, 0.48f, 0.57f), 1));
+                        ArenaRules.ObstacleSize, 1));
             }
 
-            player.position = Vector3.zero;
+            if (level.mazeSeed > 0)
+            {
+                foreach (var wall in Maze.Walls(level.mazeSeed))
+                {
+                    var item = Box("Maze wall", wall.center, 1, 1, 2);
+                    var renderer = item.GetComponent<SpriteRenderer>();
+                    renderer.drawMode = SpriteDrawMode.Tiled;
+                    renderer.size = wall.size;
+                    obstacles.Add(item);
+                }
+                var rng = new System.Random(level.visualSeed);
+                for (int i = 0; i < 24; i++)
+                {
+                    var position = new Vector2(rng.Next(-16, 17) * 0.5f, rng.Next(-8, 9) * 0.5f);
+                    obstacles.Add(Box("Moss", position, 0.3f + (float)rng.NextDouble() * 0.3f, 5, 1));
+                }
+                for (int i = 0; i < Maze.EnemyCount; i++)
+                {
+                    var enemy = Box("Patrol", Maze.Enemy(level.mazeSeed, i, 0), Maze.EnemySize, 4, 4);
+                    obstacles.Add(enemy);
+                    enemies.Add(enemy.transform);
+                }
+                for (int i = 1; i < goals.Count; i++)
+                    goals[i].color = new Color(0.48f, 0.42f, 0.33f);
+            }
+            player.transform.position = Vector3.zero;
             shownHits = 0;
         }
 
         internal void Draw(RunSession session)
         {
-            player.position = session.Position;
+            camera.orthographicSize = Mathf.Max(7.6f, 9.4f / camera.aspect);
+            player.transform.position = session.Position;
+            player.color = session.Stunned ? new Color(1, 0.43f, 0.45f) : Color.white;
+            for (int i = 0; i < enemies.Count; i++)
+                enemies[i].position = session.EnemyPosition(i);
             var hits = session.Replay.hits;
             while (shownHits < hits.Count)
-                goals[hits[shownHits++].goal].SetActive(false);
+                goals[hits[shownHits++].goal].gameObject.SetActive(false);
+            if (enemies.Count > 0 && shownHits < goals.Count)
+                goals[shownHits].color = Color.white;
+            if (pulseGoals)
+            {
+                float intensity = Mathf.PingPong(session.Elapsed * 1.2f, 0.16f) + 0.84f;
+                for (int i = shownHits; i < (enemies.Count > 0 ? Mathf.Min(shownHits + 1, goals.Count) : goals.Count); i++)
+                    goals[i].color = new Color(intensity, intensity, intensity);
+            }
         }
 
-        private GameObject Box(string name, Vector2 position, Vector2 size, Color color, int order = 0)
+        private GameObject Box(string name, Vector2 position, float size, int sprite, int order = -1)
         {
             var box = new GameObject(name);
             box.transform.SetParent(root, false);
             box.transform.position = position;
-            box.transform.localScale = size;
+            box.transform.localScale = Vector2.one * size;
             var renderer = box.AddComponent<SpriteRenderer>();
-            renderer.sprite = square;
-            renderer.color = color;
-            renderer.sortingOrder = order;
+            renderer.sprite = sprites[sprite];
+            renderer.sortingOrder = order < 0 ? sprite + (sprite > 0 ? 1 : 0) : order;
             return box;
         }
 
         public void Dispose()
         {
             Object.Destroy(root.gameObject);
-            Object.Destroy(square);
+            foreach (var sprite in sprites)
+                Object.Destroy(sprite);
             Object.Destroy(texture);
         }
     }

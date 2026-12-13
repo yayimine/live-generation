@@ -1,12 +1,10 @@
 {
   "version": 1,
-  "layout": "random",
-  "playerSpeed": 4.5,
-  "goalCount": 4,
-  "obstacleCount": 4,
+  "layout": "maze",
+  "playerSpeed": 1.35,
   "level": {
-    "title": "Practice",
-    "description": "Collect the yellow cubes and steer around the gray blocks.",
-    "seconds": 40
+    "title": "Lantern Maze",
+    "description": "Follow the lit beacons. Dodge the patrols.",
+    "seconds": 60
   }
 }

@@ -54,7 +54,11 @@ namespace CubeCoachGame
 
         internal static bool IsValidReview(Review review)
         {
-            if (review == null || review.rating < 1 || review.rating > 10)
+            if (review == null)
+                return false;
+            if (review.estimatedSeconds > 0)
+                return review.estimatedSeconds <= 90 && review.nextLevel != null && IsValidLevel(review.nextLevel);
+            if (review.rating < 1 || review.rating > 10)
                 return false;
 
             var level = review.nextLevel;
@@ -67,7 +71,7 @@ namespace CubeCoachGame
         {
             if (string.IsNullOrWhiteSpace(level.title) || string.IsNullOrWhiteSpace(level.description) ||
                 !(level.seconds >= 15 && level.seconds <= 90) ||
-                level.goals == null || level.goals.Length < 1 || level.goals.Length > 8)
+                level.mazeSeed < 0 || level.goals == null || level.goals.Length < 1 || level.goals.Length > 8)
                 return false;
 
             for (int i = 0; i < level.goals.Length; i++)
@@ -90,6 +94,16 @@ namespace CubeCoachGame
             }
 
             var blocks = level.obstacles ?? System.Array.Empty<Point>();
+            if (level.mazeSeed > 0)
+            {
+                var expected = Maze.Goals(level.mazeSeed);
+                if (blocks.Length != 0 || level.goals.Length != expected.Length)
+                    return false;
+                for (int i = 0; i < expected.Length; i++)
+                    if (Mathf.Abs(expected[i].x - level.goals[i].x) > 0.001f ||
+                        Mathf.Abs(expected[i].y - level.goals[i].y) > 0.001f)
+                        return false;
+            }
             if (blocks.Length > 5)
                 return false;
             for (int i = 0; i < blocks.Length; i++)

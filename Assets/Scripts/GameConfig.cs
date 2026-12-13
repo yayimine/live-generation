@@ -13,6 +13,14 @@ namespace CubeCoachGame
         public int goalCount, obstacleCount;
         public Level level;
 
+        [Serializable]
+        private sealed class CompactLayout
+        {
+            public int v, m;
+            public float[] g, b;
+            public float p = 4.5f, s = 40f;
+        }
+
         internal static GameConfig Load()
         {
             var args = Environment.GetCommandLineArgs();
@@ -27,6 +35,27 @@ namespace CubeCoachGame
         internal static GameConfig Parse(string json)
         {
             var config = JsonUtility.FromJson<GameConfig>(json);
+            if (config != null && config.version == 0)
+            {
+                var compact = new CompactLayout();
+                JsonUtility.FromJsonOverwrite(json, compact);
+                if (compact.v != 1)
+                    throw new InvalidDataException("Expected compact level version 1.");
+                config = new GameConfig
+                {
+                    version = 1,
+                    layout = "fixed",
+                    playerSpeed = compact.p,
+                    level = new Level
+                    {
+                        title = "Compact arena",
+                        description = "Collect all the yellow goals.",
+                        seconds = compact.s, mazeSeed = compact.m,
+                        goals = compact.m > 0 ? Maze.Goals(compact.m) : Unpack(compact.g),
+                        obstacles = Unpack(compact.b)
+                    }
+                };
+            }
             if (config == null || config.version != 1 || config.level == null ||
                 string.IsNullOrWhiteSpace(config.level.title) || string.IsNullOrWhiteSpace(config.level.description) ||
                 !(config.playerSpeed >= 1 && config.playerSpeed <= 8) ||
@@ -40,16 +69,38 @@ namespace CubeCoachGame
                 if (config.goalCount < 1 || config.goalCount > 8)
                     throw new InvalidDataException("Random layouts require 1–8 goals.");
             }
-            else if (config.layout != "fixed" || !ArenaRules.IsValidLevel(config.level))
+            else if (config.layout != "maze" && (config.layout != "fixed" || !ArenaRules.IsValidLevel(config.level)))
                 throw new InvalidDataException("Fixed layout has invalid goals or obstacles.");
 
             return config;
+        }
+
+        private static Point[] Unpack(float[] points)
+        {
+            if (points == null)
+                return Array.Empty<Point>();
+            if (points.Length % 2 != 0)
+                throw new InvalidDataException("Compact coordinates must contain flat x,y pairs.");
+            var result = new Point[points.Length / 2];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = new Point(points[i * 2], points[i * 2 + 1]);
+            return result;
         }
 
         internal Level Practice()
         {
             if (layout == "fixed")
                 return level;
+            if (layout == "maze")
+            {
+                int seed = UnityEngine.Random.Range(1, int.MaxValue);
+                return new Level
+                {
+                    title = level.title, description = level.description, seconds = level.seconds,
+                    mazeSeed = seed, goals = Maze.Goals(seed), obstacles = Array.Empty<Point>(),
+                    playerSpeed = playerSpeed
+                };
+            }
             var generated = new Level
             {
                 title = level.title,

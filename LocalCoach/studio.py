@@ -11,18 +11,19 @@ from tkinter import filedialog, messagebox, ttk
 
 from labeling import layout_and_outcome, near_duplicate
 from arena_image import render_arena
-from game_config import DEFAULT_CONFIG, OBSTACLE_SIZE, load_config
+from coach_paths import DATA, FROZEN, ROOT, worker_command
+from game_config import OBSTACLE_SIZE, load_config
 from play_arena import PlayArena
 from protocol import validate_rating
 from workspace import read
 from run_metrics import baseline_rating, summarize
-from studio_widgets import CopyText, fit_window, scroll_form, text_panel
+from studio_widgets import CopyText, file_error, fit_window, scroll_form, text_panel
+from time_forecast import read_runs, recent_history
+from maze import PATROLS, enemy, walls
 
-ROOT = (Path(sys.executable).resolve().parents[3] / "LocalCoach"
-        if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
-PYTHON = ROOT / ".venv/bin/python"
-DATA = ROOT / "data"
-ADAPTERS = ROOT / "adapters"
+GAME_CONFIG = (Path(sys._MEIPASS) / "game-config.json" if FROZEN
+               else ROOT.parent / "Assets/StreamingAssets/game-config.json")
+ADAPTERS = DATA.parent / "adapters"
 TRAINING_PYTHON = ROOT / ".training-venv" / "bin" / "python"
 DEFAULT_RUNS = Path.home() / "Library/Application Support/DefaultCompany/live generation/Runs"
 
@@ -34,12 +35,12 @@ class Studio:
         fit_window(window, 1000, 760, 660, 470)
         self.process = None
         self.arena = None
-        self.config_path = DEFAULT_CONFIG
+        self.config_path = GAME_CONFIG
         try:
             saved_weights = (DATA / "inkling-weights.txt").read_text(encoding="utf-8").strip()
+            self.weights = Path(saved_weights) if saved_weights and Path(saved_weights).is_file() else None
         except OSError:
-            saved_weights = ""
-        self.weights = Path(saved_weights) if saved_weights and Path(saved_weights).is_file() else None
+            self.weights = None
         self.events = queue.Queue()
         self.paths = {}
         self.selected = None
@@ -161,7 +162,7 @@ class Studio:
         ttk.Entry(settings, textvariable=self.epochs, width=4).pack(side="left", padx=5)
         ttk.Label(settings, text="Context").pack(side="left")
         ttk.Entry(settings, textvariable=self.context, width=6).pack(side="left", padx=5)
-        ttk.Button(settings, text="Evaluate ratings…", command=self.evaluate).pack(side="left", padx=5)
+        ttk.Button(settings, text="Evaluate forecasts…", command=self.evaluate).pack(side="left", padx=5)
         coach_options = ttk.Menubutton(settings, text="Coach options")
         menu = tk.Menu(coach_options, tearoff=False)
         menu.add_command(label="Use fine-tuned Inkling GGUF…", command=self.choose_weights)
@@ -169,8 +170,8 @@ class Studio:
         coach_options.configure(menu=menu)
         coach_options.pack(side="left", padx=5)
         ttk.Button(settings, text="Game config…", command=self.choose_game_config).pack(side="left", padx=4)
-        for text, action in (("Export datasets", self.export),
-                             ("Train new adapter", self.train),
+        for text, action in (("Export ratings", self.export),
+                             ("Prepare / train forecasts", self.train),
                              ("Start coach", self.coach),
                              ("Stop job", self.stop),
                              ("Data folder", lambda: self.open_path(DATA))):
@@ -317,7 +318,16 @@ class Studio:
         self.suggest_button.configure(state="disabled")
         self.dirty = False
         labeled = 0
-        for path in sorted((DATA / "runs").glob("*.json")):
+        try:
+            paths = sorted(path for path in (DATA / "runs").iterdir() if path.suffix == ".json")
+        except OSError as error:
+            self.status.set("Could not open the replay folder. See the Activity log.")
+            self.append(file_error(error) + "\n")
+            self.loading = False
+            self.draw()
+            return
+        skipped = 0
+        for path in paths:
             try:
                 run = read(path)
                 label_path = DATA / "labels" / path.name
@@ -329,9 +339,13 @@ class Studio:
                     f"{len(run['hits'])}/{len(run['level']['goals'])}", f"{run['duration']:.1f}", state))
                 self.paths[key] = path
             except (ValueError, KeyError, TypeError, OSError) as error:
-                self.append(f"Skipped {path.name}: {error}\n")
+                skipped += 1
+                self.append(f"Skipped {path.name}: {file_error(error)}\n")
         self.loading = False
-        self.status.set(f"{len(self.paths)} replays · {labeled} labeled")
+        status = f"{len(self.paths)} replays · {labeled} labeled"
+        if skipped:
+            status += f" · {skipped} unavailable (see Activity log)"
+        self.status.set(status)
         self.draw()
 
     def select(self, _):
@@ -378,7 +392,7 @@ class Studio:
             self.dirty = False
             self.draw()
         except (ValueError, KeyError, TypeError, OSError) as error:
-            messagebox.showerror("Replay could not load", str(error))
+            messagebox.showerror("Replay could not load", file_error(error))
         finally:
             self.loading = False
 
@@ -393,6 +407,15 @@ class Studio:
             return width/2+p["x"]*scale, height/2-p["y"]*scale
         self.canvas.create_rectangle(width/2-9*scale, height/2-5*scale,
                                      width/2+9*scale, height/2+5*scale, outline="#54717c")
+        if seed := self.run["level"].get("mazeSeed"):
+            for x, y, w, h in walls(seed):
+                left, top = point({"x": x, "y": y + h})
+                self.canvas.create_rectangle(left, top, left + w * scale, top + h * scale,
+                                             fill="#667b91", outline="")
+            for i in range(len(PATROLS)):
+                ex, ey = enemy(seed, i, self.run["duration"])
+                x, y = point({"x": ex, "y": ey})
+                self.canvas.create_rectangle(x-4, y-4, x+4, y+4, fill="#dc615e", outline="")
         half = OBSTACLE_SIZE * scale / 2
         for obstacle in self.run["level"].get("obstacles") or []:
             x, y = point(obstacle)
@@ -439,7 +462,7 @@ class Studio:
             if self.queue_active:
                 self.label_next()
         except (ValueError, KeyError, TypeError, OSError) as error:
-            messagebox.showerror("Label needs attention", str(error))
+            messagebox.showerror("Label needs attention", file_error(error))
 
     def import_runs(self):
         if not self.discard():
@@ -447,49 +470,44 @@ class Studio:
         source = filedialog.askdirectory(title="Choose Unity Runs folder",
             initialdir=str(DEFAULT_RUNS if DEFAULT_RUNS.exists() else Path.home()))
         if source:
-            self.start_job([str(PYTHON), "workspace.py", "collect", "--source", source], "Import")
+            self.start_job(worker_command("workspace", "collect", "--source", source), "Import")
 
     def export(self):
         if self.dirty:
             messagebox.showinfo("Save label", "Save your label before exporting.")
             return
-        self.start_job([str(PYTHON), "workspace.py", "export"], "Export")
+        self.start_job(worker_command("workspace", "export"), "Export")
 
     def train(self):
-        if self.dirty:
-            messagebox.showinfo("Save label", "Save your label before training.")
-            return
         if self.busy():
-            return
-        if not TRAINING_PYTHON.is_file():
-            messagebox.showinfo("Inkling training setup", "Export datasets here, then train on a CUDA machine using INKLING-JUDGE.md.")
             return
         try:
             epochs, context = int(self.epochs.get()), int(self.context.get())
             if not 1 <= epochs <= 100 or not 512 <= context <= 32768:
                 raise ValueError("Use 1–100 epochs and context between 512 and 32768.")
-            result = subprocess.run([str(PYTHON), "workspace.py", "export"],
-                cwd=ROOT, capture_output=True, text=True)
-            self.append(result.stdout + result.stderr)
-            if result.returncode:
-                return
-            destination = ADAPTERS / datetime.datetime.now().strftime("coach-%Y%m%d-%H%M%S-%f")
-            self.start_job([str(TRAINING_PYTHON), "-u", "train_lora.py", "--data", "data/train.jsonl", "--output",
-                str(destination), "--epochs", str(epochs), "--context", str(context)], "Training")
-            self.append(f"New adapter output: {destination}\n")
-        except (ValueError, OSError) as error:
+        except ValueError as error:
             messagebox.showerror("Training could not start", str(error))
+            return
+        can_train = sys.platform != "darwin" and TRAINING_PYTHON.is_file()
+        command = ([str(TRAINING_PYTHON), "-u", str(ROOT / "auto_train_time.py")] if can_train
+                   else worker_command("auto_train_time"))
+        command += ["--epochs", str(epochs), "--context", str(context)]
+        if can_train:
+            command += ["--watch"]
+        else:
+            command += ["--prepare-only"]
+        self.start_job(command, "Time DPO" if can_train else "Prepare time DPO data")
 
     def evaluate(self):
         if self.busy():
             return
-        test = DATA / "test.jsonl"
+        test = DATA / "time-dpo/test.jsonl"
         if not test.exists() or not test.stat().st_size:
-            messagebox.showinfo("Held-out ratings needed", "Label some test runs and export the datasets first.")
+            messagebox.showinfo("Held-out forecasts needed", "Prepare time DPO data first.")
             return
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        command = [str(PYTHON), "-u", "evaluate_coach.py", "--output",
-                   str(DATA / "evaluations" / f"ratings-{stamp}.json")]
+        command = worker_command("evaluate_time", "--output",
+                                 str(DATA / "evaluations" / f"forecast-{stamp}.json"))
         self.start_job(command + self.weights_args(), "Inkling evaluation")
 
     def weights_args(self):
@@ -497,7 +515,7 @@ class Studio:
 
     def choose_weights(self):
         path = filedialog.askopenfilename(title="Choose fine-tuned Inkling weights",
-            initialdir=str(self.weights.parent if self.weights else ADAPTERS if ADAPTERS.is_dir() else ROOT),
+            initialdir=str(self.weights.parent if self.weights else ADAPTERS if ADAPTERS.is_dir() else DATA.parent),
             filetypes=[("Inkling GGUF", "*.gguf")])
         if path:
             self.weights = Path(path)
@@ -510,7 +528,17 @@ class Studio:
         self.status.set("Selected installed Inkling weights.")
 
     def coach(self):
-        self.start_job([str(PYTHON), "-u", "run_inkling.py"] + self.weights_args(), "Inkling judge")
+        try:
+            self.ensure_coach()
+        except RuntimeError as error:
+            messagebox.showinfo("Job running", str(error))
+
+    def ensure_coach(self):
+        if self.process is not None and self.process.poll() is None:
+            if self.job_name == "Inkling judge":
+                return self.process
+            raise RuntimeError(f"Stop the current {self.job_name.lower()} job before reviewing a run.")
+        return self.start_job(worker_command("run_inkling", *self.weights_args()), "Inkling judge")
 
     def busy(self):
         if self.process is not None and self.process.poll() is None:
@@ -522,12 +550,14 @@ class Studio:
         if self.busy():
             return
         try:
-            child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
+            child = subprocess.Popen(command, cwd=DATA if FROZEN else ROOT,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, bufsize=1)
         except OSError as error:
             messagebox.showerror("Job could not start", str(error))
             return
         self.process = child
+        self.job_name = name
         self.status.set(name + " running…")
         def read_output():
             for line in child.stdout:
@@ -535,6 +565,7 @@ class Studio:
             code = child.wait()
             self.events.put(("done", (child, name, code)))
         threading.Thread(target=read_output, daemon=True).start()
+        return child
 
     def poll(self):
         try:
@@ -542,6 +573,8 @@ class Studio:
                 kind, value = self.events.get_nowait()
                 if kind == "log":
                     self.append(value)
+                    if value.startswith("Coach ready:"):
+                        self.status.set("Inkling judge ready.")
                 else:
                     child, name, code = value
                     if child is self.process:
@@ -589,9 +622,12 @@ class Studio:
             try:
                 config = load_config(self.config_path)
             except (OSError, ValueError) as error:
-                messagebox.showerror("Game config could not load", str(error))
+                messagebox.showerror("Game config could not load", file_error(error))
                 return
-            self.arena = PlayArena(self.window, self.save_run, config)
+            folders = [DATA / "runs", DEFAULT_RUNS]
+            self.arena = PlayArena(self.window, self.save_run, config, self.ensure_coach,
+                                   lambda run: recent_history(run, folders),
+                                   lambda: [run for run, _ in read_runs(folders, limit=2)])
 
     def choose_game_config(self):
         path = filedialog.askopenfilename(title="Choose game config", filetypes=[("JSON", "*.json")])
@@ -600,18 +636,19 @@ class Studio:
         try:
             config = load_config(path)
         except (OSError, ValueError) as error:
-            messagebox.showerror("Game config could not load", str(error))
+            messagebox.showerror("Game config could not load", file_error(error))
             return
         self.config_path = Path(path)
         if self.arena and self.arena.window.winfo_exists():
-            self.arena.config = config
+            self.arena.change_config(config)
         self.status.set(f"Next arena uses {self.config_path.name}")
 
     def save_run(self, run):
         path = DATA / "runs" / (run["id"] + ".json")
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(run, indent=2, allow_nan=False), encoding="utf-8")
-        path.with_suffix(".png").write_bytes(render_arena(run))
+        image = render_arena(run, pixel_style=True)
+        path.with_suffix(".png").write_bytes(image)
         temporary.replace(path)
         count = len(run["level"]["goals"])
         row = self.tree.insert("", "end", text=path.stem, values=(
@@ -630,6 +667,35 @@ class Studio:
         subprocess.Popen(["/usr/bin/open", str(path)])
 
 
+def run_worker():
+    import os
+
+    from auto_train_time import main as prepare
+    from evaluate_time import main as evaluate
+    from run_inkling import main as run_coach
+    from server import main as serve
+    from workspace import main as workspace
+
+    workers = {"auto_train_time": prepare, "evaluate_time": evaluate, "run_inkling": run_coach,
+               "server": serve, "workspace": workspace}
+    name = sys.argv[2] if len(sys.argv) > 2 else ""
+    for index, stream in enumerate(("stdin", "stdout", "stderr")):
+        if getattr(sys, stream) is None:
+            setattr(sys, stream, os.fdopen(os.dup(index), "r" if index == 0 else "w", encoding="utf-8"))
+    if name not in workers:
+        raise SystemExit(f"Unknown Studio worker: {name}")
+    sys.argv = [name, *sys.argv[3:]]
+    return workers[name]()
+
+
 if __name__ == "__main__":
-    Studio(tk.Tk())
-    tk.mainloop()
+    if sys.argv[1:2] == ["--worker"]:
+        raise SystemExit(run_worker())
+    window = tk.Tk()
+    try:
+        Studio(window)
+    except PermissionError as error:
+        messagebox.showerror("Studio could not open its data folder", file_error(error), parent=window)
+        window.destroy()
+    else:
+        window.mainloop()

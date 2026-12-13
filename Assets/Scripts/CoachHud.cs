@@ -1,116 +1,83 @@
+using System;
 using UnityEngine;
 
 namespace CubeCoachGame
 {
-    internal sealed class CoachHud
+    internal sealed class CoachHud : IDisposable
     {
-        internal enum Action { None, NextLevel, Retry, Practice }
-
-        private GUIStyle heading, body, detail, button;
-        private Vector2 reviewScroll;
-
-        internal Action Draw(RunSession session, int stage, bool waiting, Review review,
-            string status, string saveError)
+        private const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/.-!?+";
+        private static readonly string[] Glyphs =
         {
-            InitStyles();
-            var previousMatrix = GUI.matrix;
-            float scale = Mathf.Min(Screen.width / 1100f, Screen.height / 800f);
-            GUI.matrix = Matrix4x4.Scale(Vector3.one * scale);
-            try
-            {
-                return DrawLayout(session, stage, waiting, review, status, saveError,
-                    Screen.width / scale, Screen.height / scale);
-            }
-            finally
-            {
-                GUI.matrix = previousMatrix;
-            }
-        }
+            "0E111F1111","1E111E111E","0F1010100F","1E1111111E","1F101E101F","1F101E1010",
+            "0F1013110F","11111F1111","1F0404041F","070202120C","11121C1211","101010101F",
+            "111B151111","1119151311","0E1111110E","1E111E1010","0E1111150B","1E111E1211",
+            "0F100E011E","1F04040404","111111110E","1111110A04","1111151B11","110A040A11",
+            "110A040404","1F0204081F","0E1115110E","040C04040E","1E010E101F","1E0106011E",
+            "12121F0202","1F101E011E","0E101E110E","1F02040808","0E110E110E","0E110F010E",
+            "0004000400","0102040810","0000000004","00001F0000","0404040004","0E11020404","00041F0400"
+        };
+        private static readonly Color32 Ink = new(220, 240, 210, 255);
+        private readonly Texture2D[] labels = new Texture2D[4];
+        private readonly string[] previous = new string[4];
 
-        private Action DrawLayout(RunSession session, int stage, bool waiting, Review review,
-            string status, string saveError, float width, float height)
+        internal void Draw(RunSession session, int stage, string status, string saveError)
         {
-            var run = session.Replay;
-            var level = run.level;
-            GUI.Label(new Rect(35, 20, width - 70, 45), "CUBE / COACH", heading);
-            GUI.Label(new Rect(35, 65, width - 70, 30), level.description, body);
-            GUI.Label(new Rect(35, height - 78, width - 70, 30),
-                "W A S D   move      ·      ENTER   finish run      ·      Collect every yellow cube", body);
-            float remaining = Mathf.Max(0, level.seconds - session.Elapsed);
-            GUI.Label(new Rect(35, height - 45, width - 70, 25),
-                $"LEVEL {stage:00}  /  {level.title}       GOALS {run.hits.Count}/{level.goals.Length}       {remaining:0.0}s",
-                detail);
-            if (!session.Finished)
-            {
-                reviewScroll = Vector2.zero;
-                return Action.None;
-            }
-
-            var panel = new Rect(width / 2 - 290, height / 2 - 250, 580, 500);
-            var previousColor = GUI.color;
-            GUI.color = new Color(0.06f, 0.09f, 0.14f, 0.98f);
-            GUI.DrawTexture(panel, Texture2D.whiteTexture);
-            GUI.color = previousColor;
-
-            GUILayout.BeginArea(new Rect(panel.x + 25, panel.y + 20, 530, 460));
-            string title = waiting ? "Thinking locally…" : "Run finished";
-            if (review != null)
-                title = $"{review.rating} / 10  ·  Run reviewed";
-            GUILayout.Label(title, heading);
-            GUILayout.Label($"{run.hits.Count} goals · {run.duration:0.0}s · {run.distance:0.0} units travelled", detail);
-
-            reviewScroll = GUILayout.BeginScrollView(reviewScroll, GUILayout.ExpandHeight(true));
-            if (review != null)
-            {
-                if (!string.IsNullOrWhiteSpace(review.feedback))
-                    GUILayout.Label(review.feedback, body);
-                if (!string.IsNullOrWhiteSpace(review.notice))
-                    GUILayout.Label(review.notice, body);
-                if (review.nextLevel != null)
-                {
-                    GUILayout.Space(18);
-                    GUILayout.Label("NEXT / " + review.nextLevel.title, body);
-                    GUILayout.Label(review.nextLevel.description, body);
-                }
-            }
-            else
-            {
-                GUILayout.Label(status ?? "", body);
-            }
-            if (!string.IsNullOrEmpty(saveError))
-                GUILayout.Label(saveError, detail);
-            GUILayout.EndScrollView();
-
-            Action action = Action.None;
-            if (!waiting)
-            {
-                if (review?.nextLevel != null && GUILayout.Button("Play generated level  →", button))
-                    action = Action.NextLevel;
-                if (review == null && GUILayout.Button("Retry local coach", button))
-                    action = Action.Retry;
-                if (GUILayout.Button("Replay practice", button))
-                    action = Action.Practice;
-            }
-            GUILayout.EndArea();
-            return action;
-        }
-
-        private void InitStyles()
-        {
-            if (heading != null)
+            if (Event.current.type != EventType.Repaint)
                 return;
 
-            heading = new GUIStyle(GUI.skin.label)
+            int scale = Mathf.Max(1, Mathf.FloorToInt(Mathf.Min(Screen.width / 330f, Screen.height / 210f)));
+            var run = session.Replay;
+            var level = run.level;
+            int remaining = Mathf.CeilToInt(Mathf.Max(0, level.seconds - session.Elapsed));
+            string title = level.mazeSeed > 0 ? "LANTERN MAZE" : "CUBE COACH";
+            string help = level.mazeSeed > 0 ? "WASD MOVE / ENTER FINISH / FOLLOW THE LIT BEACON" :
+                "WASD MOVE / ENTER FINISH / COLLECT THE GOALS";
+            string notice = saveError ?? (session.Stunned ? "HIT! PATROL STUN" : status) ?? "";
+            Print(0, title, 12, 10, scale * 2);
+            Print(1, $"LEVEL {stage:00}  GOALS {run.hits.Count}/{level.goals.Length}  {remaining / 60}:{remaining % 60:00}  HITS {run.enemyHits}",
+                12, 28 + scale * 6, scale);
+            Print(2, help, 12, Screen.height - 10 - scale * 6, scale);
+            Print(3, notice, 12, Screen.height - 14 - scale * 12, scale);
+        }
+
+        private void Print(int slot, string value, int x, int y, int scale)
+        {
+            int length = Mathf.Min(value.Length, (Screen.width - x - 8) / (6 * scale));
+            if (length < 1)
+                return;
+            string text = value.Substring(0, length).ToUpperInvariant();
+            if (text != previous[slot])
             {
-                fontSize = 30,
-                fontStyle = FontStyle.Bold,
-                wordWrap = true
-            };
-            heading.normal.textColor = Color.white;
-            body = new GUIStyle(GUI.skin.label) { fontSize = 17, wordWrap = true };
-            body.normal.textColor = new Color(0.78f, 0.85f, 0.9f);
-            detail = new GUIStyle(body) { fontSize = 13 };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 16, fixedHeight = 42 };
+                if (labels[slot] != null)
+                    UnityEngine.Object.Destroy(labels[slot]);
+                var texture = new Texture2D(length * 6, 5, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+                var pixels = new Color32[length * 6 * 5];
+                for (int i = 0; i < length; i++)
+                {
+                    int glyph = Alphabet.IndexOf(text[i]);
+                    if (glyph < 0)
+                        continue;
+                    for (int row = 0; row < 5; row++)
+                    {
+                        int bits = Convert.ToInt32(Glyphs[glyph].Substring(row * 2, 2), 16);
+                        for (int col = 0; col < 5; col++)
+                            if ((bits & (16 >> col)) != 0)
+                                pixels[(4 - row) * length * 6 + i * 6 + col] = Ink;
+                    }
+                }
+                texture.SetPixels32(pixels);
+                texture.Apply(false, true);
+                labels[slot] = texture;
+                previous[slot] = text;
+            }
+            GUI.DrawTexture(new Rect(x, y, labels[slot].width * scale, 5 * scale), labels[slot]);
+        }
+
+        public void Dispose()
+        {
+            foreach (var label in labels)
+                if (label != null)
+                    UnityEngine.Object.Destroy(label);
         }
     }
 }

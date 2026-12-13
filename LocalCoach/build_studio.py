@@ -1,6 +1,7 @@
 """Package the desktop interface beside the Unity project."""
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -13,10 +14,20 @@ with tempfile.TemporaryDirectory(prefix=".cube-studio-build-", dir=root.parent) 
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
         "--windowed", "--name", "Cube Coach Studio", "--osx-bundle-identifier",
         "local.cubecoach.studio", "--distpath", str(dist),
+        "--add-data", f"{root.parent / 'Assets/StreamingAssets/game-config.json'}:.",
         "--workpath", str(staging / "work"), "--specpath", temp,
         str(root / "studio.py")], cwd=root,
         env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(staging / "cache")}, check=True)
     built = dist / app.name
+    info_path = built / "Contents/Info.plist"
+    with info_path.open("rb") as file:
+        info = plistlib.load(file)
+    info["NSDocumentsFolderUsageDescription"] = (
+        "Cube Coach Studio uses Documents when you import a replay or choose a project file stored there."
+    )
+    with info_path.open("wb") as file:
+        plistlib.dump(info, file)
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(built)], check=True)
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(built)], check=True)
     backup = staging / "previous.app"
     if app.exists():

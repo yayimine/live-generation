@@ -1,26 +1,33 @@
 """Playable Studio arena and Unity-compatible replay recording."""
-import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import queue
+import random
 import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
-from arena_image import render_arena
-from game_config import OBSTACLE_SIZE, add_blocks, configured_level
+from game_config import OBSTACLE_SIZE, configured_level
 from game_engine import Run
+from maze import walls
+from pixel_art import SIZE, cues, prepare_art
 from protocol import validate_review
-from studio_widgets import fit_window, text_panel
+from studio_widgets import file_error, fit_window, text_panel
+from time_forecast import next_arrangement, pack_layout, timed_arrangement
 
 KEYS = {"w": 1, "a": 2, "s": 4, "d": 8}
+COACH_URL = "http://127.0.0.1:8765/review"
 
 
 class PlayArena:
-    def __init__(self, parent, save, config):
+    def __init__(self, parent, save, config, ensure_coach, recent_runs, recent_replays):
         self.config = config
+        self.ensure_coach = ensure_coach
+        self.recent_runs = recent_runs
+        self.recent_replays = recent_replays
         self.window = tk.Toplevel(parent)
         self.window.title("Cube Coach · Play & collect")
         fit_window(self.window, 760, 570, 400, 340)
@@ -28,7 +35,16 @@ class PlayArena:
         self.run = None
         self.saved = False
         self.mask = 0
-        self.next_level = None
+        self.enter_down = False
+        self.tick_timer = self.start_timer = self.continue_timer = None
+        self.prepared = None
+        self.generator = ThreadPoolExecutor(max_workers=1)
+        self.visual_history = 0
+        self.last_run = None
+        self.view = None
+        self.images = []
+        self.finished_hits = 0
+        self.continuous = tk.BooleanVar(self.window, value=True)
         self.reviewing = False
         self.replies = queue.Queue()
         self.summary = tk.StringVar(value="Start practice to collect a run.")
@@ -41,11 +57,13 @@ class PlayArena:
         self.canvas.bind("<KeyRelease>", self.release)
         controls = ttk.Frame(self.window, padding=10)
         controls.pack(side="bottom", fill="x")
-        self.start_button = ttk.Button(controls, text="Start practice", command=lambda: self.start(configured_level(self.config)))
+        self.start_button = ttk.Button(controls, text="Start practice", command=self.start_practice)
         self.finish_button = ttk.Button(controls, text="Finish run", command=self.finish, state="disabled")
-        self.review_button = ttk.Button(controls, text="Ask coach", command=self.ask, state="disabled")
-        self.next_button = ttk.Button(controls, text="Play generated level",
+        self.review_button = ttk.Button(controls, text="Ask Inkling", command=self.ask, state="disabled")
+        self.next_button = ttk.Button(controls, text="Play next run",
                                       command=self.start_generated, state="disabled")
+        ttk.Checkbutton(controls, text="Continue automatically", variable=self.continuous).grid(
+            row=2, columnspan=2, sticky="w", padx=3)
         for index, button in enumerate((self.start_button, self.finish_button,
                                         self.review_button, self.next_button)):
             controls.columnconfigure(index % 2, weight=1)
@@ -55,37 +73,92 @@ class PlayArena:
         self.feedback.replace("WASD to move · Enter to finish early")
         self.canvas.pack(fill="both", expand=True, padx=12)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
-        self.window.after(16, self.tick)
+        self.tick_timer = self.window.after(16, self.tick)
+
+    def plan(self, config, last, history):
+        if config["layout"] in ("fixed", "maze"):
+            level = configured_level(config)
+        elif last is None or last["level"].get("mazeSeed"):
+            level, _ = timed_arrangement(config["playerSpeed"], config["goalCount"],
+                                         config.get("obstacleCount", 0), history)
+        else:
+            level, _ = next_arrangement(last, history)
+        seed, artwork = prepare_art()
+        return dict(level, visualSeed=seed), artwork
 
     def start_generated(self):
-        level = self.next_level
-        if level.get("obstacles") is None:
-            level = add_blocks(level, self.config.get("obstacleCount", 0))
-        self.start(level)
+        if self.start_timer is not None:
+            self.window.after_cancel(self.start_timer)
+            self.start_timer = None
+        if self.prepared is None:
+            return
+        if not self.prepared.done():
+            self.start_timer = self.window.after(16, self.start_generated)
+            return
+        prepared, self.prepared = self.prepared, None
+        try:
+            level, artwork, history = prepared.result()
+            if history is not None:
+                self.visual_history = history
+        except (OSError, ValueError) as error:
+            self.feedback.replace(f"Could not prepare next arena. {error}")
+            self.start_button.configure(state="normal")
+            return
+        self.start(level, artwork)
 
-    def start(self, level):
-        self.run = Run(level, self.config['playerSpeed'])
+    def change_config(self, config):
+        self.config = config
+        if self.prepared is not None:
+            self.prepared.cancel()
+            self.prepared = self.generator.submit(self.prepare_next, config, None, self.run is None)
+
+    def start_practice(self):
+        self.start_button.configure(state="disabled")
+        self.prepared = self.generator.submit(self.prepare_next, self.config, None, self.run is None)
+        self.start_generated()
+
+    def prepare_next(self, config, last, restore=False):
+        history = None
+        if restore:
+            history = 0
+            for run in reversed(self.recent_replays()):
+                if run.get("endReason") != "enter" or run["duration"] >= 3:
+                    history = ((history << 2) | cues(run)) & 15
+        level, art = self.plan(config, last, self.recent_runs(last))
+        return level, art, history
+
+    def start(self, level, artwork):
+        style = (self.visual_history | (self.visual_history >> 2)) & 3
+        self.artwork = artwork[style]
+        level["visualStyle"] = style
+        self.run = Run(level, level.get("playerSpeed", self.config["playerSpeed"]))
         self.mask = 0
-        self.next_level = None
         self.saved = False
-        self.previous = time.monotonic()
         self.feedback.replace(level["description"] + "  WASD to move · Enter to finish early")
         self.start_button.configure(state="disabled")
         self.finish_button.configure(state="normal", text="Finish run")
-        self.review_button.configure(state="disabled")
+        self.review_button.configure(state="normal" if self.last_run and not self.reviewing else "disabled")
         self.next_button.configure(state="disabled")
         self.canvas.focus_set()
+        self.draw()
+        self.previous = time.monotonic()
+        self.prepared = self.generator.submit(self.prepare_next, self.config, self.last_run)
 
     def release_keys(self):
         self.mask = 0
+        self.enter_down = False
 
     def press(self, event):
-        if event.keysym == "Return":
-            self.finish()
+        if event.keysym in ("Return", "KP_Enter"):
+            if not self.enter_down:
+                self.enter_down = True
+                self.finish()
         else:
             self.mask |= KEYS.get(event.keysym.lower(), 0)
 
     def release(self, event):
+        if event.keysym in ("Return", "KP_Enter"):
+            self.enter_down = False
         self.mask &= ~KEYS.get(event.keysym.lower(), 0)
 
     def finish(self):
@@ -94,119 +167,202 @@ class PlayArena:
             self.save_run()
 
     def save_run(self):
+        run = self.run.replay()
         try:
-            self.save(self.run.replay())
+            self.save(run)
         except OSError as error:
-            self.feedback.replace(f"Could not save run: {error}")
+            self.feedback.replace(f"Could not save run. {file_error(error)}")
             self.finish_button.configure(text="Retry save")
             return
         self.saved = True
-        self.feedback.replace("Replay saved. Select it in Studio to label it, or ask the local coach.")
+        self.last_run = run
+        if run["endReason"] != "enter" or run["duration"] >= 3:
+            self.visual_history = ((self.visual_history << 2) | cues(run)) & 15
+        if run["completed"]:
+            outcome = f"Cleared in {run['duration']:.1f}s."
+        elif run["endReason"] == "timeout":
+            outcome = "Time’s up."
+        else:
+            outcome = "Run ended early."
+        self.feedback.replace(outcome)
         self.start_button.configure(state="normal", text="Replay practice")
         self.finish_button.configure(state="disabled")
-        self.review_button.configure(state="normal")
+        self.next_button.configure(state="normal")
+        if self.continuous.get():
+            completed = self.run
+            self.continue_timer = self.window.after(150, lambda: self.continue_from(completed))
+
+    def continue_from(self, completed):
+        self.continue_timer = None
+        if self.run is completed and self.saved and self.continuous.get():
+            self.start_generated()
 
     def tick(self):
         if self.run and not self.run.reason:
             now = time.monotonic()
+            position = (self.run.x, self.run.y)
             self.run.step(self.mask, now - self.previous)
             self.previous = now
             if self.run.reason:
                 self.save_run()
-        if self.run:
+            if self.run.maze_seed or position != (self.run.x, self.run.y):
+                self.draw_motion()
             remaining = max(0, self.run.level["seconds"] - self.run.elapsed)
-            self.summary.set(f"{self.run.level['title']}   ·   "
-                             f"{len(self.run.hits)}/{len(self.run.level['goals'])} goals   ·   {remaining:.1f}s")
+            summary = (f"{self.run.level['title']}   ·   "
+                       f"{len(self.run.hits)}/{len(self.run.level['goals'])} goals   ·   "
+                       f"{remaining:.1f}s   ·   {self.run.enemy_hits} hits")
+            if summary != self.summary.get():
+                self.summary.set(summary)
         if self.reviewing:
             try:
-                result, error = self.replies.get_nowait()
+                request, result, error = self.replies.get_nowait()
             except queue.Empty:
                 pass
             else:
+                if request is not None:
+                    self.start_coach_and_retry(request)
+                    self.tick_timer = self.window.after(16, self.tick)
+                    return
                 self.reviewing = False
-                self.start_button.configure(state="normal")
-                self.review_button.configure(state="normal")
-                if error:
-                    self.feedback.replace(error)
-                else:
-                    self.next_level = result.get("nextLevel")
-                    summary = f"{result['rating']}/10"
-                    if result.get("source") == "gameplay rubric":
-                        summary += " · Rubric score"
-                    if result.get("feedback"):
-                        summary += f" · {result['feedback']}"
-                    if result.get("notice"):
-                        summary += f"\n{result['notice']}"
-                    if self.next_level:
-                        summary += f"\n{self.next_level['title']} · {self.next_level['description']}"
-                        self.next_button.configure(state="normal")
-                    self.feedback.replace(summary)
-        self.draw()
-        self.window.after(16, self.tick)
+                if self.run and not self.run.reason:
+                    self.review_button.configure(state="normal")
+                if self.run is self.forecast_run and not self.run.reason:
+                    if error:
+                        self.feedback.replace(error)
+                    else:
+                        self.feedback.replace(f"{result['source']} · "
+                                              f"{result['estimatedSeconds']}s forecast")
+        self.tick_timer = self.window.after(16, self.tick)
 
     def draw(self):
         self.canvas.delete("all")
+        if not self.run:
+            return
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
         scale = max(1, min((width - 24) / 18, (height - 24) / 10))
         cx, cy = width / 2, height / 2
-        for x in range(-9, 10):
-            sx = cx + x * scale
-            self.canvas.create_line(sx, cy - 5 * scale, sx, cy + 5 * scale, fill="#293c50")
-        for y in range(-5, 6):
-            sy = cy - y * scale
-            self.canvas.create_line(cx - 9 * scale, sy, cx + 9 * scale, sy, fill="#293c50")
-        self.canvas.create_rectangle(cx - 9 * scale, cy - 5 * scale,
-                                     cx + 9 * scale, cy + 5 * scale, outline="#7094a8")
-        if not self.run:
-            return
+        def sprite(sheet, width, height, repeat=False):
+            data = bytearray()
+            for y in range(height):
+                sy = y * SIZE // (width if repeat else height) % SIZE
+                for x in range(width):
+                    start = (sy * SIZE + x * SIZE // width) * 3
+                    data.extend(sheet[start:start + 3])
+            header = f"P6 {width} {height} 255\n".encode()
+            return tk.PhotoImage(master=self.canvas, data=header + data, format="PPM")
+
+        sizes = (1, OBSTACLE_SIZE, 0.68, 0.64, 0.74, 0.42)
+        self.images = []
+        for sheet, size in zip(self.artwork, sizes):
+            target = max(1, round(size * scale))
+            self.images.append(sprite(sheet, target, target))
+        goal_image = self.images[2]
+        dimmed = sprite(bytes(channel // 2 for channel in self.artwork[2]), goal_image.width(), goal_image.height())
+        self.images.append(dimmed)
+        floor = self.images[0]
+        for x in range(-9, 9):
+            for y in range(-5, 5):
+                self.canvas.create_image(cx + (x + 0.5) * floor.width(), cy - (y + 0.5) * floor.height(),
+                                         image=floor)
+        self.view = cx, cy, floor.width()
+        scale = floor.width()
         level = self.run.level
-        for obstacle in level["obstacles"]:
-            self.square(cx + obstacle["x"] * scale, cy - obstacle["y"] * scale,
-                        OBSTACLE_SIZE * scale / 2, "#667b91")
+        if self.run.maze_seed:
+            rng = random.Random(level["visualSeed"])
+            for _ in range(24):
+                x, y = rng.randrange(-16, 17) / 2, rng.randrange(-8, 9) / 2
+                self.canvas.create_image(cx + x * scale, cy - y * scale, image=self.images[5])
+            for x, y, w, h in walls(self.run.maze_seed):
+                wall = sprite(self.artwork[1], max(1, round(w * scale)), max(1, round(h * scale)), repeat=True)
+                self.images.append(wall)
+                self.canvas.create_image(cx + (x + w / 2) * scale, cy - (y + h / 2) * scale, image=wall)
+        for block in level["obstacles"]:
+            self.canvas.create_image(cx + block["x"] * scale, cy - block["y"] * scale, image=self.images[1])
         for index, goal in enumerate(level["goals"]):
             if index not in self.run.collected:
-                self.square(cx + goal["x"] * scale, cy - goal["y"] * scale, scale * 0.34, "#ffcc42")
-        x, y = (self.run.x, self.run.y) if self.run else (0, 0)
-        self.square(cx + x * scale, cy - y * scale, scale * 0.32, "#51ddd0")
+                self.canvas.create_image(cx + goal["x"] * scale, cy - goal["y"] * scale,
+                                         image=dimmed if self.run.maze_seed and index != len(self.run.hits)
+                                         else goal_image, tags=(f"goal{index}",))
+        for i, (x, y) in enumerate(self.run.enemies()):
+            self.canvas.create_image(cx + x * scale, cy - y * scale, image=self.images[4], tags=(f"enemy{i}",))
+        self.canvas.create_image(cx, cy, image=self.images[3], tags=("player",))
+        self.finished_hits = len(self.run.hits)
+        self.draw_motion()
 
-    def square(self, x, y, half_size, color):
-        self.canvas.create_rectangle(x-half_size, y-half_size, x+half_size, y+half_size,
-                                     fill=color, outline="")
+    def draw_motion(self):
+        cx, cy, scale = self.view
+        self.canvas.coords("player", cx + self.run.x * scale, cy - self.run.y * scale)
+        for hit in self.run.hits[self.finished_hits:]:
+            self.canvas.delete(f"goal{hit['goal']}")
+        if self.run.maze_seed:
+            for i, (x, y) in enumerate(self.run.enemies()):
+                self.canvas.coords(f"enemy{i}", cx + x * scale, cy - y * scale)
+            if len(self.run.hits) > self.finished_hits and len(self.run.hits) < len(self.run.level["goals"]):
+                self.canvas.itemconfigure(f"goal{len(self.run.hits)}", image=self.images[2])
+        self.finished_hits = len(self.run.hits)
 
     def ask(self):
+        if not self.last_run or self.run.reason:
+            return
+        self.forecast_run = self.run
         self.reviewing = True
         self.review_button.configure(state="disabled")
-        self.start_button.configure(state="disabled")
-        self.next_button.configure(state="disabled")
-        self.feedback.replace("Waiting for the local coach…")
-        run = self.run.replay()
-        image = base64.b64encode(render_arena(run)).decode("ascii")
-        payload = json.dumps({"run": run, "imagePng": image, "generateLevel": True}).encode("utf-8")
+        self.feedback.replace("Inkling is forecasting this arena while you play.")
+        layout = dict(pack_layout(self.run.level), p=self.run.speed, s=self.run.level["seconds"])
+        payload = {"run": self.last_run, "targetLayout": layout, "timed": True}
+        request = Request(COACH_URL, data=json.dumps(payload).encode("utf-8"),
+                          headers={"Content-Type": "application/json"})
+        threading.Thread(target=self.request_review, args=(request,), daemon=True).start()
 
-        def request_review():
+    def start_coach_and_retry(self, request):
+        try:
+            child = self.ensure_coach()
+            if child is None:
+                raise RuntimeError("Studio could not launch Inkling. See the Activity log.")
+        except RuntimeError as error:
+            self.replies.put((None, None, str(error)))
+            return
+        self.feedback.replace("Loading Inkling. This can take a minute. Your run is saved.")
+        threading.Thread(target=self.request_review, args=(request, child), daemon=True).start()
+
+    def request_review(self, request, child=None):
+        opener = build_opener(ProxyHandler({}))
+        deadline = time.monotonic() + 155
+        while True:
             try:
-                request = Request("http://127.0.0.1:8765/review", data=payload,
-                                  headers={"Content-Type": "application/json"})
-                with urlopen(request, timeout=180) as response:
+                with opener.open(request, timeout=180) as response:
                     result = validate_review(json.load(response))
-                self.replies.put((result, None))
+                self.replies.put((None, result, None))
             except HTTPError as error:
                 try:
                     with error:
                         detail = json.load(error).get("error") or error.reason
                 except (ValueError, OSError, AttributeError):
                     detail = error.reason
-                self.replies.put((None, f"Coach could not review this run ({error.code}). {detail}"))
+                self.replies.put((None, None, f"Coach could not review this run ({error.code}). {detail}"))
             except URLError as error:
-                self.replies.put((None, f"Could not connect to the local coach. Start it in Studio. {error.reason}"))
+                if isinstance(error.reason, ConnectionRefusedError):
+                    if child is None:
+                        self.replies.put((request, None, None))
+                        return
+                    if child.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.5)
+                        continue
+                    message = "Inkling did not start. Check Studio’s Activity log for details."
+                else:
+                    message = f"Could not connect to the local coach. {error.reason}"
+                self.replies.put((None, None, message))
             except (OSError, ValueError, KeyError, TypeError) as error:
-                self.replies.put((None, f"Coach review unavailable. {error}"))
-
-        threading.Thread(target=request_review, daemon=True).start()
+                self.replies.put((None, None, f"Coach review unavailable. {error}"))
+            return
 
     def close(self):
         if self.run and not self.saved:
             self.finish()
             if not self.saved:
                 return
+        for timer in (self.tick_timer, self.start_timer, self.continue_timer):
+            if timer is not None:
+                self.window.after_cancel(timer)
+        self.generator.shutdown(wait=False, cancel_futures=True)
         self.window.destroy()

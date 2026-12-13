@@ -1,6 +1,19 @@
 """Resizable, selectable text and form controls used by Studio."""
+from pathlib import Path
+import sys
 import tkinter as tk
 from tkinter import ttk
+
+
+def file_error(error):
+    if (sys.platform == "darwin" and isinstance(error, PermissionError) and error.filename
+            and Path(error.filename).is_relative_to(Path.home() / "Documents")):
+        return (
+            "macOS blocked access to a file in Documents. In System Settings, open Privacy & Security "
+            "→ Files & Folders → Cube Coach Studio and enable Documents Folder. "
+            "Then quit and reopen Studio.\n\n" + str(error)
+        )
+    return str(error)
 
 
 class CopyText(tk.Text):

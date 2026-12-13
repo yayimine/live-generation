@@ -2,6 +2,8 @@
 import heapq
 import math
 
+from maze import walls as maze_walls
+
 # The player center must clear a block by its half-width plus the player's radius.
 CLEARANCE = 1.4 / 2 + 0.64 / 2
 
@@ -10,11 +12,10 @@ def xy(point):
     return point["x"], point["y"]
 
 
-def crosses_block(start, end, block):
+def crosses_rectangle(start, end, rectangle):
     """Check whether a line enters the rectangle's interior. Touching an edge is allowed."""
     enter, leave = 0.0, 1.0
-    for origin, target, center in zip(start, end, block):
-        low, high = center - CLEARANCE, center + CLEARANCE
+    for origin, target, low, high in zip(start, end, rectangle[:2], rectangle[2:]):
         delta = target - origin
         if delta == 0:
             if not low < origin < high:
@@ -27,18 +28,23 @@ def crosses_block(start, end, block):
     return enter < leave - 1e-10
 
 
-def reference_distance(waypoints, blocks):
+def reference_distance(waypoints, blocks, walls=()):
     """Shortest continuous route through the given goal centers in the recorded order."""
+    rectangles = [(x - CLEARANCE, y - CLEARANCE, x + CLEARANCE, y + CLEARANCE)
+                  for x, y in blocks]
+    rectangles.extend((x - 0.32, y - 0.32, x + w + 0.32, y + h + 0.32)
+                      for x, y, w, h in walls)
+    if not rectangles:
+        return sum(math.dist(start, end) for start, end in zip(waypoints, waypoints[1:]))
     nodes = list(waypoints)
-    for x, y in blocks:
-        nodes.extend((x + dx, y + dy) for dx in (-CLEARANCE, CLEARANCE)
-                     for dy in (-CLEARANCE, CLEARANCE)
-                     if abs(x + dx) <= 8.68 and abs(y + dy) <= 4.68)
+    for left, bottom, right, top in rectangles:
+        nodes.extend((x, y) for x in (left, right) for y in (bottom, top)
+                     if abs(x) <= 8.68 and abs(y) <= 4.68)
     edges = [[] for _ in nodes]
     for index, point in enumerate(nodes):
         for other_index in range(index):
             other = nodes[other_index]
-            if any(crosses_block(point, other, block) for block in blocks):
+            if any(crosses_rectangle(point, other, rectangle) for rectangle in rectangles):
                 continue
             distance = math.dist(point, other)
             edges[index].append((other_index, distance))
@@ -83,7 +89,9 @@ def summarize(run):
     reference = None
     if hit_order and all(0 <= index < len(goals) for index in hit_order):
         waypoints = [(0, 0)] + [xy(goals[index]) for index in hit_order]
-        reference = reference_distance(waypoints, [xy(block) for block in level.get("obstacles") or []])
+        seed = level.get("mazeSeed", 0)
+        reference = reference_distance(waypoints, [xy(block) for block in level.get("obstacles") or []],
+                                       maze_walls(seed) if seed else ())
     # A pickup can happen before the player reaches the goal center. The displayed
     # ratio is an efficiency estimate, capped at 100%, and applies to clears only.
     efficiency = None

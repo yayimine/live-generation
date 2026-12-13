@@ -56,24 +56,34 @@ class GameJudgeTests(unittest.TestCase):
     def test_inkling_rating_and_configured_next_level(self):
         run = Run(configured_level(self.load()))
         run.step(0, 0.05, finish=True)
-        with patch("inkling_judge.complete", side_effect=[
-            {"rating": 2}, {"goalCount": 1, "obstacleCount": 0, "seconds": 30}
-        ]) as complete:
+        with patch("inkling_judge.complete", return_value={
+            "rating": 2, "goalCount": 1, "obstacleCount": 0, "seconds": 30,
+        }) as complete:
             reply = request_rating(run.replay(), None, 8766, generate_level=True)
         self.assertEqual(reply["rating"], 2)
         self.assertEqual(reply["nextLevel"]["obstacles"], [])
         self.assertEqual(len(reply["nextLevel"]["goals"]), 1)
-        self.assertEqual(complete.call_args_list[0].args[0][0]["type"], "image_url")
+        complete.assert_called_once()
+        self.assertEqual(complete.call_args.args[0][0]["type"], "image_url")
 
     def test_invalid_level_preserves_inkling_rating(self):
         run = Run(configured_level(self.load()))
         run.step(0, 0.05, finish=True)
-        with patch("inkling_judge.complete", side_effect=[
-            {"rating": 2}, {"goalCount": 0, "obstacleCount": 0, "seconds": 30}
-        ]):
+        with patch("inkling_judge.complete", return_value={
+            "rating": 2, "goalCount": 0, "obstacleCount": 0, "seconds": 30,
+        }):
             reply = request_rating(run.replay(), None, 8766, generate_level=True)
         self.assertEqual(reply["rating"], 2)
         self.assertNotIn("nextLevel", reply)
+
+    def test_invalid_joint_reply_retries_for_rating_only(self):
+        run = Run(configured_level(self.load()))
+        run.step(0, 0.05, finish=True)
+        with patch("inkling_judge.complete", side_effect=[ValueError("bad JSON"), {"rating": 2}]) as complete:
+            reply = request_rating(run.replay(), None, 8766, generate_level=True)
+        self.assertEqual(reply["rating"], 2)
+        self.assertNotIn("nextLevel", reply)
+        self.assertEqual(complete.call_count, 2)
 
 
 if __name__ == "__main__":

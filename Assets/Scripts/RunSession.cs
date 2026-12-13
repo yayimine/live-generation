@@ -9,7 +9,12 @@ namespace CubeCoachGame
         private const float ContactRange = (ArenaRules.PlayerSize + ArenaRules.GoalSize) / 2;
         internal const int Up = 1, Left = 2, Down = 4, Right = 8;
 
-        private readonly bool[] collected;
+        private readonly bool[] collected, approached;
+        private readonly Rect[] walls;
+        private float stunnedUntil, protectedUntil;
+        internal bool Stunned => Elapsed < stunnedUntil;
+        internal bool Protected => Elapsed < protectedUntil;
+        internal Vector2 EnemyPosition(int index) => Maze.Enemy(Replay.level.mazeSeed, index, Elapsed);
         private int lastMask = -1;
 
         internal Run Replay { get; }
@@ -21,6 +26,8 @@ namespace CubeCoachGame
         {
             Replay = new Run { id = Guid.NewGuid().ToString("N"), level = level, playerSpeed = speed };
             collected = new bool[level.goals.Length];
+            approached = new bool[collected.Length];
+            walls = level.mazeSeed > 0 ? Maze.Walls(level.mazeSeed) : Array.Empty<Rect>();
         }
 
         internal void ReleaseInput()
@@ -35,29 +42,57 @@ namespace CubeCoachGame
                 return;
 
             RecordInput(mask);
-            float step = Mathf.Min(deltaTime, 0.05f);
-            Elapsed += step;
+            float frameTime = Mathf.Min(deltaTime, Replay.level.seconds - Elapsed);
+            Elapsed += frameTime;
+            // Keep collisions bounded even when a rendering hitch used up more of the clock.
+            float step = Mathf.Min(frameTime, 0.05f);
 
             var direction = new Vector2(
                 Axis(mask, Right, Left), Axis(mask, Up, Down)).normalized;
+            if (Stunned)
+                direction = Vector2.zero;
             var next = Position + direction * Replay.playerSpeed * step;
             const float limitX = ArenaRules.HalfWidth - ArenaRules.PlayerSize / 2;
             const float limitY = ArenaRules.HalfHeight - ArenaRules.PlayerSize / 2;
             next.x = Mathf.Clamp(next.x, -limitX, limitX);
             next.y = Mathf.Clamp(next.y, -limitY, limitY);
             // Resolve the axes separately so the player can slide along blocks.
-            if (Blocked(next.x, Position.y))
+            bool blockedX = Blocked(next.x, Position.y);
+            if (blockedX)
                 next.x = Position.x;
-            if (Blocked(next.x, next.y))
+            bool blockedY = Blocked(next.x, next.y);
+            if (blockedY)
                 next.y = Position.y;
+            if (direction.sqrMagnitude > 0 && (blockedX || blockedY))
+                Replay.blockedSeconds += step;
             Replay.distance += Vector2.Distance(Position, next);
             Position = next;
 
+            if (walls.Length > 0 && !Protected)
+            {
+                for (int i = 0; i < Maze.EnemyCount; i++)
+                {
+                    Vector2 offset = Position - EnemyPosition(i);
+                    if (Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.y)) >= 0.63f)
+                        continue;
+                    Replay.enemyHits++;
+                    stunnedUntil = Elapsed + 0.85f;
+                    protectedUntil = Elapsed + 1.8f;
+                    break;
+                }
+            }
+            int nextGoal = Replay.hits.Count;
             for (int i = 0; i < collected.Length; i++)
             {
+                if (walls.Length > 0 && i != nextGoal)
+                    continue;
                 var goal = Replay.level.goals[i];
-                if (collected[i] || Mathf.Abs(Position.x - goal.x) >= ContactRange ||
-                    Mathf.Abs(Position.y - goal.y) >= ContactRange)
+                if (collected[i])
+                    continue;
+                float proximity = Mathf.Max(Mathf.Abs(Position.x - goal.x), Mathf.Abs(Position.y - goal.y));
+                if (proximity < 1.05f)
+                    approached[i] = true;
+                if (proximity >= ContactRange)
                     continue;
 
                 collected[i] = true;
@@ -69,6 +104,9 @@ namespace CubeCoachGame
             if (!completed && !timedOut && !finishRequested)
                 return;
 
+            for (int i = 0; i < collected.Length; i++)
+                if (approached[i] && !collected[i])
+                    Replay.nearMisses++;
             Replay.duration = Elapsed;
             Replay.completed = completed;
             Replay.endReason = completed ? "all_goals" : timedOut ? "timeout" : "enter";
@@ -77,6 +115,11 @@ namespace CubeCoachGame
 
         private bool Blocked(float x, float y)
         {
+            const float margin = ArenaRules.PlayerSize / 2;
+            foreach (var wall in walls)
+                if (x > wall.xMin - margin && x < wall.xMax + margin &&
+                    y > wall.yMin - margin && y < wall.yMax + margin)
+                    return true;
             var obstacles = Replay.level.obstacles;
             if (obstacles == null)
                 return false;

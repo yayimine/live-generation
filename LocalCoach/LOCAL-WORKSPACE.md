@@ -1,8 +1,15 @@
 # Local collection and training workspace
 
-The Studio app uses the project-local Python environment at `.venv`.
-See the [transfer guide](../CUBE-COACH-HANDOFF.md) to recreate the environment,
-and the [Inkling guide](INKLING-JUDGE.md) for the image-and-text model files.
+The packaged Studio app includes Python for coach startup, replay import,
+and forecast tools. The project’s `.venv` is used for command-line development
+and rebuilding Studio. See the [Inkling guide](INKLING-JUDGE.md) for the model
+files and the separate CUDA training environment.
+
+On macOS, Studio stores replays, labels, and training data under
+`~/Library/Application Support/Cube Coach Studio/data`. **Data folder** opens
+that location. Studio uses the bundled default arena config. To use a custom
+config from the project, select it with **Game config…**. When Inkling is
+installed in Studio’s Application Support folder, the app uses that copy.
 
 ## Desktop app
 
@@ -10,29 +17,31 @@ Double-click **Cube Coach Studio.app** in the Unity project folder. Keep the app
 
 - **Import replays** selects the Unity Runs folder. **Refresh** reloads imported data.
 - Select a run to inspect its recorded positions, goal layout, and full JSON.
-- Enter a rating from 1 to 10, then **Save label**. The split defaults to training and the session group is optional.
-- **Export datasets** validates the saved labels and produces train/test JSONL.
-- **Train new adapter** runs image-and-text Inkling training when a separate CUDA training environment is present. Export on this Mac and use the [Inkling training instructions](INKLING-JUDGE.md) on a CUDA machine.
-- **Start coach** runs Inkling for image-and-text ratings and next-level proposals.
+- **Prepare / train forecasts** builds time preferences from replays without labels. The [Inkling guide](INKLING-JUDGE.md) explains the automatic CUDA training worker.
+- **Evaluate forecasts…** measures error in seconds on held-out arenas.
+- **Export ratings** preserves the older manual-label workflow.
+- **Start coach** loads Inkling’s completion-time forecaster.
   Choose **Use fine-tuned Inkling GGUF…** under **Coach options** to select exported weights.
   **Stop job** ends a job started by Studio.
 
-Studio runs one training or coach job at a time. Stop a separately launched coach before starting another on the same port. A route preview joins positions captured at input changes, so use the full replay JSON when judging timing or boundary contacts. The project-local model and ML environment are required for training and inference. The app includes its own GUI runtime. To rebuild the app, run `.venv/bin/python build_studio.py` from `LocalCoach` with PyInstaller installed.
+Studio runs one training or coach job at a time. Stop a separately launched coach before starting another on the same port. A route preview joins positions captured at input changes, so use the full replay JSON when judging timing or boundary contacts. Studio uses its Application Support model copy when available and looks next to the project otherwise. To rebuild the app, run `.venv/bin/python build_studio.py` from `LocalCoach` with PyInstaller installed.
 
 ### Collect runs inside Studio
 
 Click **Play & collect…**, then **Start practice**. Move with WASD and collect the
-yellow goals and steer around the solid gray blocks. Practice goals and blocks
-are randomized by default. Use **Game config…** for a fixed layout. Generated
-layouts use Inkling’s proposed goal count, obstacle count, and timer. A run saves automatically when you collect all goals, the clock
-expires, or you press Enter. The saved run appears immediately in Studio and uses
-the same replay fields as imported Unity runs along with an arena image. Select it, save a label, then
-export or train with any mix of Studio and imported Unity runs.
+yellow goals and steer around the solid gray blocks. The default maze generates staggered walls and moving patrols on a 60-second
+timer. Collect the lit beacons in order. Use **Game config…** for a fixed maze
+or to play the classic short rounds. Each run saves
+its geometry, input and outcome when you clear the arena, the clock runs out,
+or you press Enter.
 
-After a run, click **Ask coach**, then **Play generated level** when Inkling has
-a valid proposal. The model rating is separate from your human label.
+With **Continue automatically** enabled, the prepared arena starts after the
+run is saved. Turn it off to inspect the run and use **Play next run** when
+you are ready. From the second round onward, **Ask Inkling** forecasts the
+active arena during play. Successful clears supply observed times for
+training without manual ratings.
 
-### Label a batch
+### Optional legacy rating tools
 
 Click **Label next run** to start the queue. Set the split and optional session
 group on an unlabeled run to reuse them for the batch. With the replay list
@@ -47,21 +56,11 @@ player moved. **Skip near-duplicates** compares unlabeled runs against labeled
 ones on the same layout. It uses goal order, outcome, time, distance, and
 recorded positions. Turn it off to include those runs in the queue.
 
-### Compare the coach with the rubric
+### Evaluate a forecast
 
-Studio shows idle input time, distance traveled, and the length of a reference
-route around obstacles through the centers of the goals you hit, in order.
-For completed runs the rubric uses estimated route efficiency alongside
-completion and time. Players can collect a goal before reaching its center and
-move in eight directions, so the efficiency figure is an estimate. The
-suggested rating remains editable.
-
-For a fair comparison, rate runs from held-out sessions, put them in **test**,
-and export. Click **Evaluate ratings…** to test the currently selected Inkling weights.
-The report in `data/evaluations` contains the rubric and model scores against
-human labels, response times, valid reply count, and rating errors on matching
-runs. Studio rejects matching train/test run IDs in the current exports.
-Choose an adapter that has never trained on the test runs.
+Prepare the time DPO data, then click **Evaluate forecasts…**. The report in
+`data/evaluations` shows the model estimate, actual clear time, and error on
+held-out layouts. Route fallbacks are reported separately.
 
 ## Command-line workflow
 
@@ -77,6 +76,6 @@ source if it differs from the default.
 
 Studio and the CLI use `data/runs` for imported replays, `data/labels` for human
 ratings, and `data/train.jsonl` and `data/test.jsonl` for exported datasets.
-See the [Windows training guide](../WINDOWS-TRAINING.md) for the scoring rubric,
-LoRA commands, and evaluation. The installed weight revision is recorded in
+See the [Windows training guide](../WINDOWS-TRAINING.md) for collection,
+LoRA training, and evaluation. The installed weight revision is recorded in
 [model-source.json](model-source.json). Keep private runs and weights out of Git.

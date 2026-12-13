@@ -27,6 +27,12 @@ def validate_rating(value):
     return {"rating": value["rating"]}
 
 def validate_review(value):
+    if isinstance(value, dict) and "estimatedSeconds" in value:
+        estimate = value["estimatedSeconds"]
+        if type(estimate) is not int or not 1 <= estimate <= 90:
+            raise ValueError("Estimated completion time must be 1–90 whole seconds.")
+        validate_level(value.get("nextLevel"))
+        return value
     validate_rating(value)
     if set(value) <= {"rating", "source", "notice"}:
         return value

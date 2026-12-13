@@ -4,11 +4,8 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from coach_paths import DATA
 from protocol import validate_rating, validate_review
-
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "data"
-
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))

@@ -3,12 +3,86 @@ import argparse
 import json
 from pathlib import Path
 import shutil
-import sys
-from coach_paths import DATA
+from tempfile import TemporaryDirectory, mkdtemp
+from coach_paths import DATA, LEGACY_UNITY_RUNS
 from protocol import validate_rating, validate_review
+
+RUN_COMPANIONS = (".png", ".review.json", ".visual.review.json")
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def replay_files(folder):
+    return (path for path in folder.glob("*.json") if not path.name.endswith(".review.json"))
+
+
+def import_replays(paths, data=DATA):
+    runs = data / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    count, errors = 0, []
+    for path in paths:
+        try:
+            if path.suffix.lower() != ".json" or path.name.lower().endswith(".review.json"):
+                raise ValueError("Choose the replay JSON itself.")
+            run = read(path)
+            required = ("id", "level", "inputs", "hits", "duration", "completed")
+            if not isinstance(run, dict) or not all(key in run for key in required):
+                raise ValueError("This file is not a Cube Coach replay.")
+            destination = runs / path.with_suffix(".json").name
+            exists = destination.exists()
+            if exists and read(destination) != run:
+                raise ValueError("A different run already uses this filename.")
+            # Publish the replay after its companion files, without overwriting a library file.
+            copies = [(path.with_suffix(suffix), destination.with_suffix(suffix))
+                      for suffix in RUN_COMPANIONS]
+            if path.parent.parent == data / "recently-deleted":
+                labels = data / "labels"
+                labels.mkdir(exist_ok=True)
+                copies.append((path.parent / "label" / path.name, labels / path.name))
+            copies.append((path, destination))
+            with TemporaryDirectory(dir=data) as folder:
+                temporary = Path(folder) / "copy"
+                added = []
+                try:
+                    for source, target in copies:
+                        if source.is_file() and not target.exists():
+                            shutil.copy2(source, temporary)
+                            target.hardlink_to(temporary)
+                            added.append(target)
+                            temporary.unlink()
+                except OSError:
+                    for target in reversed(added):
+                        target.unlink()
+                    raise
+            count += not exists
+        except (OSError, ValueError) as error:
+            errors.append(f"{path.name}: {error}")
+    return count, errors
+
+
+def archive_replay(path, data=DATA):
+    if path.parent != data / "runs" or not path.is_file():
+        raise ValueError("Choose an existing run from the library.")
+    trash = data / "recently-deleted"
+    trash.mkdir(exist_ok=True)
+    archive = Path(mkdtemp(prefix=path.stem + "-", dir=trash))
+    label = data / "labels" / path.name
+    label_folder = archive / "label"
+    label_folder.mkdir()
+    companions = [path.with_suffix(suffix) for suffix in RUN_COMPANIONS]
+    files = [(label, label_folder / label.name)] + [(item, archive / item.name) for item in (*companions, path)]
+    moved = []
+    try:
+        for source, destination in files:
+            if source.is_file():
+                source.rename(destination)
+                moved.append((source, destination))
+    except OSError:
+        for source, destination in reversed(moved):
+            destination.rename(source)
+        raise
+    return archive
 
 
 def main():
@@ -26,34 +100,15 @@ def main():
     runs.mkdir(parents=True, exist_ok=True)
     labels.mkdir(exist_ok=True)
     if args.command == "collect":
-        default = (Path.home() / "AppData/LocalLow/DefaultCompany/live generation/Runs"
-                   if sys.platform == "win32" else
-                   Path.home() / "Library/Application Support/DefaultCompany/live generation/Runs")
-        source = args.source or default
+        source = args.source or LEGACY_UNITY_RUNS
         if not source.is_dir():
             parser.error(f"Replay folder missing: {source}. Pass the folder printed by Unity with --source.")
-        count = 0
-        for path in source.glob("*.json"):
-            if path.name.endswith(".review.json"):
-                continue
-            run = read(path)
-            required = ("id", "level", "inputs", "hits", "duration", "completed")
-            if not all(key in run for key in required):
-                continue
-            # Derive the name from the source file, never from untrusted replay content.
-            destination = runs / path.name
-            if destination.exists():
-                if read(destination) != run:
-                    parser.error(f"Conflicting replay: {path.name}")
-            else:
-                shutil.copy2(path, destination)
-                count += 1
-            image = path.with_suffix(".png")
-            if image.is_file() and not destination.with_suffix(".png").exists():
-                shutil.copy2(image, destination.with_suffix(".png"))
+        count, errors = import_replays(replay_files(source))
         print(f"Imported {count} new replays into {runs}")
+        if errors:
+            parser.error("\n".join(errors))
     elif args.command == "list":
-        for path in sorted(runs.glob("*.json")):
+        for path in sorted(replay_files(runs)):
             run = read(path)
             state = "labeled" if (labels / path.name).exists() else "unlabeled"
             print(f"{path.stem} | {len(run['hits'])}/{len(run['level']['goals'])} goals"

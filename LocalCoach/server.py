@@ -1,11 +1,15 @@
 """Local coach with loopback HTTP and stdio transports. Load weights from disk."""
 import argparse
 import json
+import signal
 import sys
+import threading
 from pathlib import Path
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from game_config import parse_config
-from inkling_judge import request_forecast, request_rating
+from inkling_judge import request_forecast, request_map_review, request_rating
+from map_generation import MapQueue
+from solstice_art import LiveArt
 from time_forecast import default_runs, next_arrangement, recent_history, validate_history
 
 
@@ -23,10 +27,11 @@ def main():
         sys.stdout = sys.stderr
     source, device = "Inkling 2 Mini (image + text)", "local llama.cpp"
     folders = args.history_dir or default_runs()
+    art = LiveArt(args.inkling_port)
+    maps = MapQueue(args.inkling_port)
+    review_lock = threading.Lock()
 
     def review(payload):
-        if not isinstance(payload, dict):
-            raise ValueError("Expected a replay JSON object.")
         run = payload.get("run", payload)
         if "targetLayout" in payload:
             config = parse_config(payload["targetLayout"])
@@ -45,6 +50,20 @@ def main():
                                     timed=True, local_estimate=estimate)
         return request_rating(run, payload.get("imagePng"), args.inkling_port,
                               payload.get("generateLevel") is True)
+
+    def dispatch(payload):
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a request object.")
+        if "art" in payload or "generateMap" in payload:
+            generation = payload.get("generateMap") or {}
+            result = {"map": maps.poll(generation)} if generation.get("seed") else {}
+            if "art" in payload:
+                result.update(art.poll(payload["art"]))
+            return result
+        with review_lock:
+            if "mapReview" in payload:
+                return request_map_review(payload["mapReview"], args.inkling_port)
+            return review(payload)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, value):
@@ -69,25 +88,29 @@ def main():
                 if not 0 < size <= 4_000_000:
                     raise ValueError('invalid payload size')
                 run = json.loads(self.rfile.read(size))
-                self.reply(200, review(run))
+                self.reply(200, dispatch(run))
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 self.reply(422, {'error': str(error)})
             except Exception as error:
                 self.reply(500, {'error': str(error)})
 
-    if args.stdio:
-        print(json.dumps({'ready': True}), file=replies, flush=True)
-        for line in sys.stdin:
-            try:
-                result = review(json.loads(line))
-            except Exception as error:
-                result = {'error': str(error)}
-            print(json.dumps(result, allow_nan=False), file=replies, flush=True)
-        return
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        if args.stdio:
+            print(json.dumps({'ready': True}), file=replies, flush=True)
+            for line in sys.stdin:
+                try:
+                    result = dispatch(json.loads(line))
+                except Exception as error:
+                    result = {'error': str(error)}
+                print(json.dumps(result, allow_nan=False), file=replies, flush=True)
+            return
 
-    with HTTPServer(('127.0.0.1', args.port), Handler) as server:
-        print(f'Coach ready: http://127.0.0.1:{args.port} | {source} | {device}', flush=True)
-        server.serve_forever()
+        with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+            print(f'Coach ready: http://127.0.0.1:{args.port} | {source} | {device}', flush=True)
+            server.serve_forever()
+    finally:
+        art.close()
 
 if __name__ == '__main__':
     main()

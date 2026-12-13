@@ -67,6 +67,9 @@ namespace CubeCoachGame
             return !string.IsNullOrWhiteSpace(review.feedback) && IsValidLevel(level);
         }
 
+        private static bool PatrolPoint(Point point) => point != null &&
+            Mathf.Abs(point.x) <= 8.6f && Mathf.Abs(point.y) <= 4.6f;
+
         internal static bool IsValidLevel(Level level)
         {
             if (string.IsNullOrWhiteSpace(level.title) || string.IsNullOrWhiteSpace(level.description) ||
@@ -94,7 +97,22 @@ namespace CubeCoachGame
             }
 
             var blocks = level.obstacles ?? System.Array.Empty<Point>();
-            if (level.mazeSeed > 0)
+            if (level.design != null)
+            {
+                var design = level.design;
+                if (level.mazeSeed <= 0 || blocks.Length != 0 || design.palette < 0 || design.palette > 2 ||
+                    design.walls == null || design.walls.Length > 24 || design.patrols == null || design.patrols.Length > 12)
+                    return false;
+                foreach (var wall in design.walls)
+                    if (wall == null || !(wall.w >= 0.5f && wall.h >= 0.5f && wall.x >= -HalfWidth && wall.y >= -HalfHeight &&
+                        wall.x + wall.w <= HalfWidth && wall.y + wall.h <= HalfHeight))
+                        return false;
+                foreach (var patrol in design.patrols)
+                    if (patrol == null || !PatrolPoint(patrol.a) || !PatrolPoint(patrol.b) || !(patrol.speed > 0 && patrol.speed <= 3) ||
+                        Mathf.Abs(patrol.a.x - patrol.b.x) + Mathf.Abs(patrol.a.y - patrol.b.y) < 0.5f)
+                        return false;
+            }
+            else if (level.mazeSeed > 0)
             {
                 var expected = Maze.Goals(level.mazeSeed);
                 if (blocks.Length != 0 || level.goals.Length != expected.Length)

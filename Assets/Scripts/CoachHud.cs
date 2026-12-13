@@ -29,7 +29,7 @@ namespace CubeCoachGame
             var run = session.Replay;
             var level = run.level;
             int remaining = Mathf.CeilToInt(Mathf.Max(0, level.seconds - session.Elapsed));
-            string title = level.mazeSeed > 0 ? "LANTERN MAZE" : "CUBE COACH";
+            string title = level.design?.title ?? (level.mazeSeed > 0 ? "LANTERN MAZE" : "CUBE COACH");
             string help = level.mazeSeed > 0 ? "WASD MOVE / ENTER FINISH / FOLLOW THE LIT BEACON" :
                 "WASD MOVE / ENTER FINISH / COLLECT THE GOALS";
             string notice = saveError ?? (session.Stunned ? "HIT! PATROL STUN" : status) ?? "";

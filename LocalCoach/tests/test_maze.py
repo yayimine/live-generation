@@ -15,7 +15,7 @@ class MazeTests(unittest.TestCase):
     def test_seed_and_timer_survive_forecast(self):
         config = parse_config({"v": 1, "m": 1357, "p": 1.35, "s": 60})
         level = config["level"]
-        self.assertEqual(load_config()["layout"], "maze")
+        self.assertEqual(load_config()["layout"], "inkling")
         self.assertEqual(pack_layout(level), {"v": 1, "m": 1357})
         self.assertGreater(route_hint(level, 1.35), 45)
         self.assertTrue(render_arena({"level": level, "hits": []}).startswith(b"\x89PNG"))

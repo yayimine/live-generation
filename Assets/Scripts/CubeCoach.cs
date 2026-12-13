@@ -10,13 +10,17 @@ namespace CubeCoachGame
     {
         private ArenaView arena;
         private GameConfig config;
-        private bool capturing, forecasting, transitioning;
+        private bool capturing, forecasting, checkingArt, transitioning;
         private string configError, status, saveError;
         private RunSession session;
         private BundledCoach bundledCoach;
         private Level upcoming;
         private (Run run, Level target, string path)? pendingForecast;
         private Task<Color32[][]> artwork;
+        private GeneratedArt latestArt;
+        private MapResult readyMap;
+        private int requestedMapSeed;
+        private double nextArtCheck;
         private int visualHistory;
         private int stage = 1;
         private double lastFrameTime;
@@ -49,6 +53,8 @@ namespace CubeCoachGame
                 return;
 
             bundledCoach = new BundledCoach();
+            if (config.InklingMaps)
+                return; // A running Studio coach can supply maps to this player.
             try { bundledCoach.WarmUp(); }
             catch (Exception exception) { Debug.LogWarning(exception.Message); }
         }
@@ -56,18 +62,26 @@ namespace CubeCoachGame
         private Level FreshLevel()
         {
             var level = config.Practice();
+            int seed = UnityEngine.Random.Range(1, int.MaxValue - 3);
+            if (level.design != null)
+                seed += (level.design.palette + 3 - seed % 3) % 3;
             // A fixed configuration can be played repeatedly without mutating its saved recipe.
             return new Level
             {
                 title = level.title, description = level.description, seconds = level.seconds,
                 goals = level.goals, obstacles = level.obstacles, playerSpeed = config.playerSpeed,
-                mazeSeed = level.mazeSeed,
-                visualSeed = UnityEngine.Random.Range(1, int.MaxValue)
+                mazeSeed = level.mazeSeed, design = level.design,
+                visualSeed = seed
             };
         }
 
         private void StartLevel(Level level, Color32[] pixels)
         {
+            if (level.mazeSeed > 0 && PixelArt.ApplyGenerated(pixels, latestArt))
+            {
+                level.art = latestArt;
+                Debug.Log($"Cube Coach level {stage}: applied Solstice art {latestArt.seed}");
+            }
             session = new RunSession(level, level.playerSpeed);
             arena.ShowLevel(level, pixels);
             transitioning = false;
@@ -100,11 +114,61 @@ namespace CubeCoachGame
             arena.Draw(session);
             if (session.Finished)
                 StartCoroutine(FinishRun());
-            else if (!forecasting && pendingForecast is { } queued)
+            else if (!forecasting && !checkingArt)
             {
-                pendingForecast = null;
-                StartCoroutine(Forecast(queued.run, queued.target, queued.path));
+                if (session.Replay.level.mazeSeed > 0 && now >= nextArtCheck)
+                    StartCoroutine(CheckArt(session.Replay.level));
+                else if (pendingForecast is { } queued)
+                {
+                    pendingForecast = null;
+                    StartCoroutine(Forecast(queued.run, queued.target, queued.path));
+                }
             }
+        }
+
+        private IEnumerator CheckArt(Level level)
+        {
+            checkingArt = true;
+            nextArtCheck = Time.realtimeSinceStartupAsDouble + 5;
+            if (config.InklingMaps && requestedMapSeed == 0 && readyMap == null)
+                requestedMapSeed = upcoming.mazeSeed;
+            var json = JsonUtility.ToJson(new ArtMessage
+            {
+                art = new ArtRequest { seed = level.visualSeed, mazeSeed = level.mazeSeed,
+                    style = level.visualStyle, after = latestArt?.seed ?? 0 },
+                generateMap = new MapRequest { seed = readyMap == null ? requestedMapSeed : 0 }
+            });
+            Action<string> accept = reply =>
+            {
+                var message = JsonUtility.FromJson<ArtReply>(reply);
+                var art = message?.art;
+                if (art != null && art.seed > 0)
+                    latestArt = art;
+                var map = message?.map;
+                if (map != null && map.seed > 0 && map.seed == requestedMapSeed)
+                {
+                    requestedMapSeed = 0;
+                    readyMap = map.design != null ? map : null;
+                }
+            };
+            try
+            {
+                bool handled = false;
+                if (config.InklingMaps && bundledCoach != null)
+                    yield return HttpCoach.Review(json, _ => { }, reply =>
+                    {
+                        if (requestedMapSeed == 0 || reply.Contains("\"map\""))
+                        {
+                            accept(reply);
+                            handled = true;
+                        }
+                    }, 2);
+                if (!handled && bundledCoach != null)
+                    yield return bundledCoach.Review(json, _ => { }, accept);
+                else if (!handled)
+                    yield return HttpCoach.Review(json, _ => { }, accept, 3);
+            }
+            finally { checkingArt = false; }
         }
 
         private void OnApplicationFocus(bool focused)
@@ -157,16 +221,33 @@ namespace CubeCoachGame
 
             Level next = upcoming;
             next.visualStyle = Style(visualHistory);
+            bool replacedMap = false;
+            if (readyMap != null)
+            {
+                var design = readyMap.design;
+                var level = new Level { title = design.title, description = next.description, seconds = next.seconds,
+                    playerSpeed = next.playerSpeed, goals = design.goals, obstacles = next.obstacles,
+                    mazeSeed = readyMap.seed, design = design, visualStyle = next.visualStyle,
+                    visualSeed = next.visualSeed + (design.palette + 3 - next.visualSeed % 3) % 3 };
+                readyMap = null;
+                if (ArenaRules.IsValidLevel(level))
+                {
+                    next = level;
+                    replacedMap = true;
+                    Debug.Log($"Cube Coach: loaded {design.source} map {design.title}");
+                }
+            }
             if (config.layout == "random")
                 PaceNext(next, run);
-            var pixels = artwork.Status == TaskStatus.RanToCompletion
+            var pixels = !replacedMap && artwork.Status == TaskStatus.RanToCompletion
                 ? artwork.Result[next.visualStyle] : PixelArt.Draw(next.visualSeed, next.visualStyle);
             status = run.completed ? $"Cleared in {run.duration:0.0}s" :
                 run.endReason == "timeout" ? "Time’s up" : "Run ended";
             stage++;
             StartLevel(next, pixels);
             Debug.Log($"Cube Coach level {stage}: pixel style {next.visualStyle}");
-            pendingForecast = (run, next, savedPath);
+            if (next.design == null)
+                pendingForecast = (run, next, savedPath);
         }
 
         private static byte[] ScaleScreenshot(Texture2D source)

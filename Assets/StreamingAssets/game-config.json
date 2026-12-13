@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "layout": "maze",
-  "playerSpeed": 1.35,
+  "layout": "inkling",
+  "playerSpeed": 2.4,
   "level": {
     "title": "Lantern Maze",
     "description": "Follow the lit beacons. Dodge the patrols.",

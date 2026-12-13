@@ -1,4 +1,5 @@
 """Package the desktop interface beside the Unity project."""
+import argparse
 import os
 from pathlib import Path
 import plistlib
@@ -7,7 +8,9 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parent
-app = root.parent / "Cube Coach Studio.app"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--output", type=Path, default=root.parent / "Cube Coach Studio.app")
+app = parser.parse_args().output.resolve()
 with tempfile.TemporaryDirectory(prefix=".cube-studio-build-", dir=root.parent) as temp:
     staging = Path(temp)
     dist = staging / "dist"
@@ -15,10 +18,11 @@ with tempfile.TemporaryDirectory(prefix=".cube-studio-build-", dir=root.parent) 
         "--windowed", "--name", "Cube Coach Studio", "--osx-bundle-identifier",
         "local.cubecoach.studio", "--distpath", str(dist),
         "--add-data", f"{root.parent / 'Assets/StreamingAssets/game-config.json'}:.",
+        "--add-data", f"{root / 'solstice_worker.py'}:.",
         "--workpath", str(staging / "work"), "--specpath", temp,
         str(root / "studio.py")], cwd=root,
         env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(staging / "cache")}, check=True)
-    built = dist / app.name
+    built = dist / "Cube Coach Studio.app"
     info_path = built / "Contents/Info.plist"
     with info_path.open("rb") as file:
         info = plistlib.load(file)

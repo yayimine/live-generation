@@ -13,7 +13,7 @@ For a transfer that includes your work, copy these separately:
 | --- | --- |
 | Studio replay JSON, PNGs, labels, preferences, and evaluations on macOS | `~/Library/Application Support/Cube Coach Studio/data` |
 | Unity replays and screenshots | The `Runs` directory printed after a round in the Unity Console or player log |
-| Default Unity replay folder on macOS | `~/Library/Application Support/DefaultCompany/live generation/Runs` |
+| Default Unity replay folder on macOS | `~/Library/Application Support/Cube Coach Studio/data/runs` |
 | Default Unity replay folder on Windows | `%USERPROFILE%\AppData\LocalLow\DefaultCompany\live generation\Runs` |
 | Training checkpoints and exported GGUF files | The selected training output directory, by default `LocalCoach/adapters` for the CLI worker |
 | Custom levels | The JSON files you selected in Studio or passed with `--game-config` |

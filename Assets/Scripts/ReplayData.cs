@@ -23,6 +23,71 @@ namespace CubeCoachGame
         public float playerSpeed;
         public Point[] goals, obstacles;
         public int visualSeed, visualStyle, mazeSeed;
+        public GeneratedArt art;
+        public MapDesign design;
+    }
+
+    [Serializable]
+    public class MapDesign
+    {
+        public string title, source, recipe;
+        public int palette;
+        public Point[] goals;
+        public MapWall[] walls;
+        public PatrolPath[] patrols;
+    }
+
+    [Serializable]
+    public class MapWall
+    {
+        public float x, y, w, h;
+    }
+
+    [Serializable]
+    public class PatrolPath
+    {
+        public Point a, b;
+        public float speed;
+    }
+
+    [Serializable]
+    public class GeneratedArt
+    {
+        public int seed;
+        public string patrol, moss, patrolPrompt, mossPrompt;
+    }
+
+    [Serializable]
+    internal sealed class ArtMessage
+    {
+        public ArtRequest art;
+        public MapRequest generateMap;
+    }
+
+    [Serializable]
+    internal sealed class MapRequest
+    {
+        public int seed;
+    }
+
+    [Serializable]
+    internal sealed class MapResult
+    {
+        public int seed;
+        public MapDesign design;
+    }
+
+    [Serializable]
+    internal sealed class ArtRequest
+    {
+        public int seed, mazeSeed, style, after;
+    }
+
+    [Serializable]
+    internal sealed class ArtReply
+    {
+        public GeneratedArt art;
+        public MapResult map;
     }
 
     [Serializable]

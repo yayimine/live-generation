@@ -2,7 +2,7 @@
 import heapq
 import math
 
-from maze import walls as maze_walls
+from maze import map_walls
 
 # The player center must clear a block by its half-width plus the player's radius.
 CLEARANCE = 1.4 / 2 + 0.64 / 2
@@ -89,9 +89,8 @@ def summarize(run):
     reference = None
     if hit_order and all(0 <= index < len(goals) for index in hit_order):
         waypoints = [(0, 0)] + [xy(goals[index]) for index in hit_order]
-        seed = level.get("mazeSeed", 0)
         reference = reference_distance(waypoints, [xy(block) for block in level.get("obstacles") or []],
-                                       maze_walls(seed) if seed else ())
+                                       map_walls(level))
     # A pickup can happen before the player reaches the goal center. The displayed
     # ratio is an efficiency estimate, capped at 100%, and applies to clears only.
     efficiency = None

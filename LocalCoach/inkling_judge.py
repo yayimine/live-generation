@@ -8,9 +8,10 @@ import struct
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from arena_image import PNG_SIGNATURE, render_arena
+from arena_image import PNG_SIGNATURE, map_preview, render_arena
 from game_config import configured_level, validate_level
-from protocol import condense_run, validate_rating
+from protocol import condense_run, validate_map_review, validate_rating
+from maze import map_walls
 from run_metrics import summarize
 from time_forecast import (MAX_ROUND_SECONDS, apply_timer, forecast_prompt, pack_layout,
                            route_hint, validate_forecast)
@@ -71,16 +72,20 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def complete(content, port, max_tokens, timeout, *, forecast=False):
+def complete(content, port, max_tokens, timeout, *, reasoning_budget=None, response_schema=None, raw=False,
+             temperature=0, seed=None):
     payload = {
         "model": MODEL,
         "messages": [{"role": "user", "content": content}],
-        "temperature": 0,
+        "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    if forecast:
-        payload["reasoning_budget_tokens"] = 256
-        payload["reasoning_budget_message"] = "Give the best estimate now as JSON."
+    if reasoning_budget is not None:
+        payload["reasoning_budget_tokens"], payload["reasoning_budget_message"] = reasoning_budget
+    if response_schema is not None:
+        payload["response_format"] = {"type": "json_object", "schema": response_schema}
+    if seed is not None:
+        payload["seed"] = seed
     headers = {"Content-Type": "application/json"}
     if key := os.environ.get("CUBE_COACH_RUNTIME_KEY"):
         headers["Authorization"] = f"Bearer {key}"
@@ -96,10 +101,54 @@ def complete(content, port, max_tokens, timeout, *, forecast=False):
         raise RuntimeError(f"Inkling runtime returned HTTP {error.code}: {body}") from error
     except (URLError, TimeoutError) as error:
         raise RuntimeError("Inkling vision runtime is unavailable or still loading.") from error
+    if raw:
+        return answer
     try:
         return json.loads(answer)
     except (ValueError, TypeError) as error:
         raise ValueError("Inkling did not return valid JSON.") from error
+
+
+def request_art_prompts(seed, maze, style, port):
+    cues = ("Use a clear patrol silhouette after recent obstacle contacts. " if style & 2 else "")
+    cues += ("Keep the moss dark so lit beacons stand out. " if style & 1 else "")
+    prompt = (
+        "Write two short asset captions for a top-down lantern maze. "
+        f"Maze seed {maze}, art seed {seed}. Use these to vary the silhouettes. {cues}"
+        "Patrol: one red creature or automaton with a recognizable silhouette and pale eyes, top view. "
+        "Moss: one low dark green patch of moss or ferns for a dungeon floor, top view. "
+        "Describe each object alone, in 8–20 words with concrete features and colors. "
+        'Return only JSON with two strings, like {"patrol":"red bat with angular wings, top view",'
+        '"moss":"dark green moss with three rounded tufts, top view"}.'
+    )
+    plan = complete(prompt, port, 160, 40, reasoning_budget=(24, "Give the two captions now as JSON."))
+    names = ("patrol", "moss")
+    if not isinstance(plan, dict) or any(not isinstance(plan.get(name), str)
+                                        or not 1 <= len(plan[name].strip()) <= 180 for name in names):
+        raise ValueError("Inkling did not return two valid art captions.")
+    return tuple(plan[name].strip() for name in names)
+
+
+def request_map_review(level, port):
+    validate_level(level)
+    image = base64.b64encode(map_preview(level)).decode("ascii")
+    design = level.get("design") or {}
+    geometry = dict(walls=map_walls(level), blocks=level.get("obstacles") or [],
+                    orderedBeacons=level["goals"], patrolLanes=design.get("patrols", []))
+    prompt = (
+        "You are reviewing the visual design of a top-down pixel-art map. Grade only the map shown. "
+        "Score visual composition and use of space (4 points), readable and deliberate red enemy placement "
+        "(2 points), the visual hierarchy and placement of ordered yellow beacons (2 points), and how well "
+        "the palette, sprites and terrain fit together (2 points). Cyan marks the starting point. "
+        "Use geometry to support what you can see. Give one specific strength and one specific improvement. "
+        'Return only JSON with an integer rating from 1 to 10 and short feedback, for example '
+        '{"rating":7,"feedback":"The central entrance reads clearly. Separate the two east beacons."}. '
+        f"Geometry: {json.dumps(geometry, separators=(',', ':'))}"
+    )
+    content = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
+               {"type": "text", "text": prompt}]
+    result = complete(content, port, 460, 100, reasoning_budget=(100, "Give the visual map critique now as JSON."))
+    return validate_map_review(result)
 
 
 def next_level(plan):
@@ -152,7 +201,8 @@ def predict_seconds(image, prompt, port):
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
         {"type": "text", "text": prompt},
     ]
-    return validate_forecast(complete(content, port, 768, 100, forecast=True))
+    return validate_forecast(complete(content, port, 768, 100,
+                                      reasoning_budget=(256, "Give the best estimate now as JSON.")))
 
 
 def request_forecast(level, speed, history, port, *, timed=False, local_estimate=None):

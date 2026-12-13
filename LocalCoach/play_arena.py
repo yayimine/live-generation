@@ -10,16 +10,23 @@ from tkinter import ttk
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from game_config import OBSTACLE_SIZE, configured_level
+from arena_image import encode_png
+from game_config import OBSTACLE_SIZE, configured_level, generated_level, validate_design
 from game_engine import Run
-from maze import walls
-from pixel_art import SIZE, cues, prepare_art
-from protocol import validate_review
+from maze import map_walls
+from pixel_art import SIZE, cues, generated_tiles, prepare_art
+from protocol import validate_map_review
+from solstice_art import model_home
 from studio_widgets import file_error, fit_window, text_panel
-from time_forecast import next_arrangement, pack_layout, timed_arrangement
+from time_forecast import next_arrangement, timed_arrangement
 
 KEYS = {"w": 1, "a": 2, "s": 4, "d": 8}
 COACH_URL = "http://127.0.0.1:8765/review"
+
+
+def coach_request(payload):
+    return Request(COACH_URL, data=json.dumps(payload).encode("utf-8"),
+                   headers={"Content-Type": "application/json"})
 
 
 class PlayArena:
@@ -29,7 +36,7 @@ class PlayArena:
         self.recent_runs = recent_runs
         self.recent_replays = recent_replays
         self.window = tk.Toplevel(parent)
-        self.window.title("Cube Coach · Play & collect")
+        self.window.title("Cube Coach · Map playtest")
         fit_window(self.window, 760, 570, 400, 340)
         self.save = save
         self.run = None
@@ -39,6 +46,12 @@ class PlayArena:
         self.tick_timer = self.start_timer = self.continue_timer = None
         self.prepared = None
         self.generator = ThreadPoolExecutor(max_workers=1)
+        self.art_replies = queue.Queue()
+        self.latest_art = None
+        self.ready_map = None
+        self.map_seed = 0
+        self.art_pending = self.art_started_coach = False
+        self.art_check_at = 0
         self.visual_history = 0
         self.last_run = None
         self.view = None
@@ -57,9 +70,9 @@ class PlayArena:
         self.canvas.bind("<KeyRelease>", self.release)
         controls = ttk.Frame(self.window, padding=10)
         controls.pack(side="bottom", fill="x")
-        self.start_button = ttk.Button(controls, text="Start practice", command=self.start_practice)
+        self.start_button = ttk.Button(controls, text="Start playtest", command=self.start_practice)
         self.finish_button = ttk.Button(controls, text="Finish run", command=self.finish, state="disabled")
-        self.review_button = ttk.Button(controls, text="Ask Inkling", command=self.ask, state="disabled")
+        self.review_button = ttk.Button(controls, text="Judge map", command=self.ask, state="disabled")
         self.next_button = ttk.Button(controls, text="Play next run",
                                       command=self.start_generated, state="disabled")
         ttk.Checkbutton(controls, text="Continue automatically", variable=self.continuous).grid(
@@ -76,14 +89,14 @@ class PlayArena:
         self.tick_timer = self.window.after(16, self.tick)
 
     def plan(self, config, last, history):
-        if config["layout"] in ("fixed", "maze"):
-            level = configured_level(config)
+        if config["layout"] in ("fixed", "maze", "inkling"):
+            level = configured_level(config, last["level"].get("design") if last else None)
         elif last is None or last["level"].get("mazeSeed"):
             level, _ = timed_arrangement(config["playerSpeed"], config["goalCount"],
                                          config.get("obstacleCount", 0), history)
         else:
             level, _ = next_arrangement(last, history)
-        seed, artwork = prepare_art()
+        seed, artwork = prepare_art(palette=level["design"]["palette"] if level.get("design") else None)
         return dict(level, visualSeed=seed), artwork
 
     def start_generated(self):
@@ -104,10 +117,16 @@ class PlayArena:
             self.feedback.replace(f"Could not prepare next arena. {error}")
             self.start_button.configure(state="normal")
             return
+        if self.config["layout"] == "inkling" and self.ready_map:
+            design = self.ready_map["design"]
+            level = generated_level(self.config, design, self.ready_map["seed"])
+            level["visualSeed"], artwork = prepare_art(palette=design["palette"])
+            self.ready_map = None
         self.start(level, artwork)
 
     def change_config(self, config):
         self.config = config
+        self.ready_map, self.map_seed = None, 0
         if self.prepared is not None:
             self.prepared.cancel()
             self.prepared = self.generator.submit(self.prepare_next, config, None, self.run is None)
@@ -131,18 +150,22 @@ class PlayArena:
         style = (self.visual_history | (self.visual_history >> 2)) & 3
         self.artwork = artwork[style]
         level["visualStyle"] = style
+        self.generated_art = generated_tiles(self.latest_art) if level.get("mazeSeed") else None
+        if self.generated_art:
+            level["art"] = self.latest_art
         self.run = Run(level, level.get("playerSpeed", self.config["playerSpeed"]))
         self.mask = 0
         self.saved = False
         self.feedback.replace(level["description"] + "  WASD to move · Enter to finish early")
         self.start_button.configure(state="disabled")
         self.finish_button.configure(state="normal", text="Finish run")
-        self.review_button.configure(state="normal" if self.last_run and not self.reviewing else "disabled")
+        self.review_button.configure(state="normal" if not self.reviewing else "disabled")
         self.next_button.configure(state="disabled")
         self.canvas.focus_set()
         self.draw()
         self.previous = time.monotonic()
-        self.prepared = self.generator.submit(self.prepare_next, self.config, self.last_run)
+        previous = self.run.replay() if self.config.get("designs") else self.last_run
+        self.prepared = self.generator.submit(self.prepare_next, self.config, previous)
 
     def release_keys(self):
         self.mask = 0
@@ -185,7 +208,7 @@ class PlayArena:
         else:
             outcome = "Run ended early."
         self.feedback.replace(outcome)
-        self.start_button.configure(state="normal", text="Replay practice")
+        self.start_button.configure(state="normal", text="Restart playtest")
         self.finish_button.configure(state="disabled")
         self.next_button.configure(state="normal")
         if self.continuous.get():
@@ -213,6 +236,8 @@ class PlayArena:
                        f"{remaining:.1f}s   ·   {self.run.enemy_hits} hits")
             if summary != self.summary.get():
                 self.summary.set(summary)
+            if self.run.maze_seed and not self.run.reason:
+                self.check_art(now)
         if self.reviewing:
             try:
                 request, result, error = self.replies.get_nowait()
@@ -226,13 +251,60 @@ class PlayArena:
                 self.reviewing = False
                 if self.run and not self.run.reason:
                     self.review_button.configure(state="normal")
-                if self.run is self.forecast_run and not self.run.reason:
+                if self.run is self.review_run and not self.run.reason:
                     if error:
                         self.feedback.replace(error)
                     else:
-                        self.feedback.replace(f"{result['source']} · "
-                                              f"{result['estimatedSeconds']}s forecast")
+                        self.feedback.replace(f"{result['rating']}/10 · {result['feedback']}")
         self.tick_timer = self.window.after(16, self.tick)
+
+    def check_art(self, now):
+        if self.art_pending:
+            try:
+                reply, refused = self.art_replies.get_nowait()
+            except queue.Empty:
+                return
+            self.art_pending = False
+            art = reply.get("art")
+            if generated_tiles(art):
+                self.latest_art = art
+            candidate = reply.get("map")
+            if candidate and candidate.get("seed") == self.map_seed:
+                self.map_seed = 0
+                try:
+                    validate_design(candidate.get("design"))
+                except ValueError:
+                    pass
+                else:
+                    self.ready_map = candidate
+            if refused and not self.art_started_coach and (self.config["layout"] == "inkling" or model_home() is not None):
+                self.art_started_coach = True
+                try:
+                    self.ensure_coach()
+                except (OSError, RuntimeError):
+                    self.art_started_coach = False
+        if now >= self.art_check_at:
+            self.art_check_at = now + 5
+            self.art_pending = True
+            level = self.run.level
+            payload = {"art": {"seed": level["visualSeed"], "mazeSeed": self.run.maze_seed,
+                               "style": level["visualStyle"], "after": self.latest_art["seed"] if self.latest_art else 0}}
+            if self.config["layout"] == "inkling" and self.ready_map is None:
+                self.map_seed = self.map_seed or random.randrange(1, 2**31)
+                payload["generateMap"] = {"seed": self.map_seed}
+            request = coach_request(payload)
+            threading.Thread(target=self.request_art, args=(request,), daemon=True).start()
+
+    def request_art(self, request):
+        try:
+            with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+                self.art_replies.put((json.load(response), False))
+        except URLError as error:
+            if isinstance(error, HTTPError):
+                error.close()
+            self.art_replies.put(({}, isinstance(error.reason, ConnectionRefusedError)))
+        except (OSError, ValueError, AttributeError):
+            self.art_replies.put(({}, False))
 
     def draw(self):
         self.canvas.delete("all")
@@ -241,13 +313,15 @@ class PlayArena:
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
         scale = max(1, min((width - 24) / 18, (height - 24) / 10))
         cx, cy = width / 2, height / 2
-        def sprite(sheet, width, height, repeat=False):
+        def sprite(sheet, width, height, repeat=False, channels=3):
             data = bytearray()
             for y in range(height):
                 sy = y * SIZE // (width if repeat else height) % SIZE
                 for x in range(width):
-                    start = (sy * SIZE + x * SIZE // width) * 3
-                    data.extend(sheet[start:start + 3])
+                    start = (sy * SIZE + x * SIZE // width) * channels
+                    data.extend(sheet[start:start + channels])
+            if channels == 4:
+                return tk.PhotoImage(master=self.canvas, data=encode_png(width, height, data, channels), format="png")
             header = f"P6 {width} {height} 255\n".encode()
             return tk.PhotoImage(master=self.canvas, data=header + data, format="PPM")
 
@@ -256,6 +330,10 @@ class PlayArena:
         for sheet, size in zip(self.artwork, sizes):
             target = max(1, round(size * scale))
             self.images.append(sprite(sheet, target, target))
+        if self.generated_art:
+            for index, sheet in enumerate(self.generated_art, 4):
+                target = max(1, round(sizes[index] * scale))
+                self.images[index] = sprite(sheet, target, target, channels=4)
         goal_image = self.images[2]
         dimmed = sprite(bytes(channel // 2 for channel in self.artwork[2]), goal_image.width(), goal_image.height())
         self.images.append(dimmed)
@@ -272,7 +350,7 @@ class PlayArena:
             for _ in range(24):
                 x, y = rng.randrange(-16, 17) / 2, rng.randrange(-8, 9) / 2
                 self.canvas.create_image(cx + x * scale, cy - y * scale, image=self.images[5])
-            for x, y, w, h in walls(self.run.maze_seed):
+            for x, y, w, h in map_walls(level):
                 wall = sprite(self.artwork[1], max(1, round(w * scale)), max(1, round(h * scale)), repeat=True)
                 self.images.append(wall)
                 self.canvas.create_image(cx + (x + w / 2) * scale, cy - (y + h / 2) * scale, image=wall)
@@ -302,16 +380,13 @@ class PlayArena:
         self.finished_hits = len(self.run.hits)
 
     def ask(self):
-        if not self.last_run or self.run.reason:
+        if not self.run or self.run.reason:
             return
-        self.forecast_run = self.run
+        self.review_run = self.run
         self.reviewing = True
         self.review_button.configure(state="disabled")
-        self.feedback.replace("Inkling is forecasting this arena while you play.")
-        layout = dict(pack_layout(self.run.level), p=self.run.speed, s=self.run.level["seconds"])
-        payload = {"run": self.last_run, "targetLayout": layout, "timed": True}
-        request = Request(COACH_URL, data=json.dumps(payload).encode("utf-8"),
-                          headers={"Content-Type": "application/json"})
+        self.feedback.replace("Inkling is judging the map’s visual quality.")
+        request = coach_request({"mapReview": self.run.level})
         threading.Thread(target=self.request_review, args=(request,), daemon=True).start()
 
     def start_coach_and_retry(self, request):
@@ -322,7 +397,7 @@ class PlayArena:
         except RuntimeError as error:
             self.replies.put((None, None, str(error)))
             return
-        self.feedback.replace("Loading Inkling. This can take a minute. Your run is saved.")
+        self.feedback.replace("Loading Inkling to judge the map.")
         threading.Thread(target=self.request_review, args=(request, child), daemon=True).start()
 
     def request_review(self, request, child=None):
@@ -331,7 +406,7 @@ class PlayArena:
         while True:
             try:
                 with opener.open(request, timeout=180) as response:
-                    result = validate_review(json.load(response))
+                    result = validate_map_review(json.load(response))
                 self.replies.put((None, result, None))
             except HTTPError as error:
                 try:

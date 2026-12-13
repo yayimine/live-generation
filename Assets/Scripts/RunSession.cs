@@ -14,7 +14,7 @@ namespace CubeCoachGame
         private float stunnedUntil, protectedUntil;
         internal bool Stunned => Elapsed < stunnedUntil;
         internal bool Protected => Elapsed < protectedUntil;
-        internal Vector2 EnemyPosition(int index) => Maze.Enemy(Replay.level.mazeSeed, index, Elapsed);
+        internal Vector2 EnemyPosition(int index) => Maze.Enemy(Replay.level, index, Elapsed);
         private int lastMask = -1;
 
         internal Run Replay { get; }
@@ -27,7 +27,7 @@ namespace CubeCoachGame
             Replay = new Run { id = Guid.NewGuid().ToString("N"), level = level, playerSpeed = speed };
             collected = new bool[level.goals.Length];
             approached = new bool[collected.Length];
-            walls = level.mazeSeed > 0 ? Maze.Walls(level.mazeSeed) : Array.Empty<Rect>();
+            walls = level.mazeSeed > 0 ? Maze.Walls(level) : Array.Empty<Rect>();
         }
 
         internal void ReleaseInput()
@@ -68,9 +68,9 @@ namespace CubeCoachGame
             Replay.distance += Vector2.Distance(Position, next);
             Position = next;
 
-            if (walls.Length > 0 && !Protected)
+            if (Replay.level.mazeSeed > 0 && !Protected)
             {
-                for (int i = 0; i < Maze.EnemyCount; i++)
+                for (int i = 0; i < Maze.EnemyCount(Replay.level); i++)
                 {
                     Vector2 offset = Position - EnemyPosition(i);
                     if (Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.y)) >= 0.63f)
@@ -84,7 +84,7 @@ namespace CubeCoachGame
             int nextGoal = Replay.hits.Count;
             for (int i = 0; i < collected.Length; i++)
             {
-                if (walls.Length > 0 && i != nextGoal)
+                if (Replay.level.mazeSeed > 0 && i != nextGoal)
                     continue;
                 var goal = Replay.level.goals[i];
                 if (collected[i])

@@ -1,58 +1,48 @@
 # Cube Coach
 
-Cube Coach is a local-first, top-down 2D Unity game. Move a cube with WASD,
-follow the lit yellow beacons through a lantern maze, and dodge red patrols. The game records
-each attempt, prepares the next arena during play, and adjusts its pixel art
-using recent runs. Inkling 2 Mini can estimate how long the new arena will take
-to clear.
+Cube Coach is a local-first, top-down map workshop and Unity playtest game.
+Build a map in Studio, place ordered beacons and moving patrols, and ask
+Inkling to review the map's visual quality.
 
-## Play
+## Design and playtest
 
-- **Unity** — Open the folder containing `Assets` and `ProjectSettings` in
-  Unity 6000.3.16f1. Open [CubeCoach.unity](Assets/Scenes/CubeCoach.unity) and
-  press **Play**. A built macOS player is normally saved at
-  `Builds/Cube Coach.app`.
-- **macOS Studio** — Open `Cube Coach Studio.app`, select **Play & collect…**,
-  and click **Start practice**. With **Continue automatically** enabled,
-  Studio advances to the prepared round. Disable it to review a run between
-  levels.
-- **Controls** — WASD moves. Enter finishes the current run early. Collecting
-  all goals or reaching the timer also ends the run. Each run saves replay
-  JSON and an arena PNG.
+- **Map workshop** turns a text brief into an editable map with **Generate map**.
+  Click to place ordered beacons, drag to draw walls and patrols, and use
+  **Erase** or **Undo** to revise placements. Save the design as a game config.
+- **Playtest** loads the current design in Studio. Move with WASD, follow
+  the lit beacon, and press Enter to end a run. Both game clients save playtests
+  in the shared Mac run library.
+- **Judge map** sends Inkling a clean arena image and placement geometry. The
+  score covers composition, enemy placement, beacon hierarchy, and art cohesion.
+  Studio stores the critique alongside a selected playtest.
+- **Unity** uses the same map config. Open the scene in Unity 6000.3.16f1 or
+  pass a saved config to a desktop player with `--game-config`.
 
-The game is playable offline from its installed files. Start the coach in
-Studio to add local forecasts to an unbundled Unity player. The bundled macOS
-Unity player starts its own coach. See the [build and transfer guide](CUBE-COACH-HANDOFF.md)
-for creating either app from source.
+The default game requests a new map from Inkling while you play. Rounds
+use a procedural map during startup or if generation has yet to finish.
+The default player speed is 2.4 units per second. Custom configs set their own
+speed.
 
-## How a round flows
+Inkling emits a compact recipe such as
+`{"n":"Lantern Gate","p":0,"w":"BdjQ","g":"ahrse","e":"CMpu"}`.
+The five fields specify the name, palette, wall cells, ordered beacon cells,
+and patrol cells. Rows are `abcdefg / hij.lmn / opqrstu`, where the dot is
+spawn. Case encodes horizontal or vertical walls and patrols. The coach
+constrains the format, validates decoded geometry, and can retry or repair
+overlaps before using a procedural fallback.
 
-1. Unity or Studio loads the current level and starts preparing the following
-   layout and seeded art. Both can read the shared
-   [default game config](Assets/StreamingAssets/game-config.json).
-2. The game tracks movement, goals hit, approaches to goals, and time spent
-   pressing against obstacles. The completed replay records whether the run
-   cleared, timed out, or ended early.
-3. At the transition, the game chooses from the prepared pixel-art variants
-   using the last two qualifying runs. It can brighten goal outlines or
-   sharpen obstacle edges. Short manual exits under three seconds are skipped
-   for this decision. Unity adds a gentle goal pulse when the goal cue is active.
-4. Unity starts the new round and requests a forecast for that specific
-   arrangement. Studio can request the same kind of forecast with
-   **Ask Inkling** during play. Slow inference, an unavailable coach, and
-   invalid model output do not hold up the game.
+Solstice keeps generating patrol and moss sprites as you play. A finished pair
+can appear in the next round while the game continues on schedule.
 
-Lantern Maze is the default mode. Each seed generates a route through four
-staggered walls, six ordered beacons, and four moving patrols. Contact briefly
-stuns the player while the clock keeps running. The round has a 60-second
-limit. Routes aim for roughly a minute, with clear time depending on navigation
-and patrol dodges. Floor tiles, moss, walls, sprites, and the Unity HUD use
-pixel art. Separate seeded art settings still adapt to recent play. Inkling receives
-a picture of the target arena at spawn, compact geometry, a reference route
-time, and up to six compressed attempts. It returns a whole-second estimate
-such as `{"t":18}`. The bridge validates that response and can use a labeled
-route estimate as a fallback. The pixel-art generator uses gameplay cues
-directly and runs on the CPU.
+## Install the live sprite generator
+
+From the project directory, run `python3 LocalCoach/setup_solstice.py`. This
+installs the Solstice Turbo 20-step and Prism 60M ONNX models in a separate
+Python environment. On macOS that environment is shared by Studio and the
+bundled Unity coach. It needs internet access for setup and runs locally after
+installation. Start the local Inkling coach for an unbundled Unity player.
+Studio can start it on the first maze run. The game saves the generated sprites
+and their prompts with the replay so Studio can redraw the same art later.
 
 ## Configure levels
 
@@ -61,7 +51,7 @@ to the Unity player executable. Unity and Studio accept version 1 config files
 with maze, classic random, or fixed layouts. A fixed layout keeps the geometry and speed
 stable while the art changes, which is useful for comparing visual treatments.
 
-Use `"layout":"maze"` for a new seed each round. To replay a particular
+Use `"layout":"inkling"` for live generation. Use `"layout":"maze"` with a `designs` list for authored maps, or leave out the list for legacy seeded mazes. To replay a legacy
 maze with its own walls, patrols, and ordered beacons, use the compact config
 `{"v":1,"m":1357,"p":1.35,"s":60}`. The same seed reproduces the course geometry
 and patrol timing. Use `"layout":"random"` for the classic short rounds.

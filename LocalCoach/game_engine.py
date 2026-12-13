@@ -3,7 +3,7 @@ import math
 from uuid import uuid4
 
 from game_config import OBSTACLE_SIZE, point
-from maze import PATROLS, enemy, walls
+from maze import map_walls, patrol_positions
 
 
 class Run:
@@ -21,12 +21,12 @@ class Run:
         self.blocked_seconds = 0.0
         self.reason = None
         self.maze_seed = level.get("mazeSeed", 0)
-        self.walls = walls(self.maze_seed) if self.maze_seed else ()
+        self.walls = map_walls(level)
         self.enemy_hits = 0
         self.stunned_until = self.protected_until = 0.0
 
     def enemies(self):
-        return [enemy(self.maze_seed, i, self.elapsed) for i in range(len(PATROLS))] if self.maze_seed else []
+        return list(patrol_positions(self.level, self.elapsed))
 
     def step(self, mask, delta, finish=False):
         if self.reason:

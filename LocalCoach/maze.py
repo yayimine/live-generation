@@ -1,4 +1,5 @@
 """Deterministic maze geometry and patrols shared with Unity's Maze.cs."""
+import math
 COLUMNS = (-5.25, -1.9, 1.9, 5.25)
 PATROLS = (-7.35, -3.55, 3.55, 7.35)
 
@@ -24,6 +25,25 @@ def enemy(seed, index, elapsed):
     phase = ((seed >> (12 + index * 4)) & 15) * 0.4
     progress = (elapsed + phase) * (0.88 + index * 0.10) % 13
     return PATROLS[index], min(progress, 13 - progress) - 3.25
+
+
+def map_walls(level):
+    if design := level.get("design"):
+        return [tuple(wall[key] for key in ("x", "y", "w", "h")) for wall in design["walls"]]
+    return walls(level["mazeSeed"]) if level.get("mazeSeed") else []
+
+
+def patrol_positions(level, elapsed):
+    if design := level.get("design"):
+        for lane in design["patrols"]:
+            ax, ay = lane["a"]["x"], lane["a"]["y"]
+            dx, dy = lane["b"]["x"] - ax, lane["b"]["y"] - ay
+            phase = elapsed * lane["speed"] / math.hypot(dx, dy) % 2
+            t = min(phase, 2 - phase)
+            yield ax + dx * t, ay + dy * t
+    elif seed := level.get("mazeSeed"):
+        for index in range(len(PATROLS)):
+            yield enemy(seed, index, elapsed)
 
 
 def route_points(seed):

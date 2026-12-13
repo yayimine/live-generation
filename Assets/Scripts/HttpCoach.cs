@@ -7,13 +7,14 @@ namespace CubeCoachGame
 {
     internal static class HttpCoach
     {
-        internal static IEnumerator Review(string runJson, Action<string> onStatus, Action<string> onReply)
+        internal static IEnumerator Review(string runJson, Action<string> onStatus, Action<string> onReply,
+            int timeout = 180)
         {
             using var request = new UnityWebRequest("http://127.0.0.1:8765/review", "POST");
             request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(runJson));
             request.downloadHandler = new DownloadHandlerBuffer();
             request.SetRequestHeader("Content-Type", "application/json");
-            request.timeout = 180;
+            request.timeout = timeout;
             UnityWebRequestAsyncOperation operation;
             try { operation = request.SendWebRequest(); }
             catch (InvalidOperationException exception)

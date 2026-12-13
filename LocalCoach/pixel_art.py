@@ -1,4 +1,5 @@
 """Seeded pixel art for Studio's live arena and replay images."""
+import base64
 import random
 
 GOAL_CUE, WALL_CUE = 1, 2
@@ -8,6 +9,16 @@ PALETTES = (
     (0x172D2B, 0x213A32, 0x315143, 0x4D6359, 0x91A291),
 )
 SIZE = 32
+
+
+def generated_tiles(art):
+    if not isinstance(art, dict):
+        return None
+    try:
+        tiles = [base64.b64decode(art[name], validate=True) for name in ("patrol", "moss")]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return tiles if all(len(tile) == SIZE * SIZE * 4 for tile in tiles) else None
 
 
 def cues(run):
@@ -44,6 +55,8 @@ def pixels(seed, style):
     return sheets
 
 
-def prepare_art():
-    seed = random.randrange(1, 2**31)
+def prepare_art(palette=None):
+    seed = random.randrange(1, 2**31 - 3)
+    if palette is not None:
+        seed += (palette - seed) % len(PALETTES)
     return seed, [pixels(seed, style) for style in range(4)]

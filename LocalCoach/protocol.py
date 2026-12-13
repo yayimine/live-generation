@@ -26,6 +26,14 @@ def validate_rating(value):
         raise ValueError('rating must be an integer from 1 to 10')
     return {"rating": value["rating"]}
 
+
+def validate_map_review(value):
+    rating = validate_rating(value)["rating"]
+    feedback = value.get("feedback")
+    if not isinstance(feedback, str) or not 1 <= len(feedback.strip()) <= 700:
+        raise ValueError("Expected a short visual critique with the map rating.")
+    return {"rating": rating, "feedback": feedback.strip()}
+
 def validate_review(value):
     if isinstance(value, dict) and "estimatedSeconds" in value:
         estimate = value["estimatedSeconds"]

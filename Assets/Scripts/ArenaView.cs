@@ -84,7 +84,7 @@ namespace CubeCoachGame
 
             if (level.mazeSeed > 0)
             {
-                foreach (var wall in Maze.Walls(level.mazeSeed))
+                foreach (var wall in Maze.Walls(level))
                 {
                     var item = Box("Maze wall", wall.center, 1, 1, 2);
                     var renderer = item.GetComponent<SpriteRenderer>();
@@ -98,9 +98,9 @@ namespace CubeCoachGame
                     var position = new Vector2(rng.Next(-16, 17) * 0.5f, rng.Next(-8, 9) * 0.5f);
                     obstacles.Add(Box("Moss", position, 0.3f + (float)rng.NextDouble() * 0.3f, 5, 1));
                 }
-                for (int i = 0; i < Maze.EnemyCount; i++)
+                for (int i = 0; i < Maze.EnemyCount(level); i++)
                 {
-                    var enemy = Box("Patrol", Maze.Enemy(level.mazeSeed, i, 0), Maze.EnemySize, 4, 4);
+                    var enemy = Box("Patrol", Maze.Enemy(level, i, 0), Maze.EnemySize, 4, 4);
                     obstacles.Add(enemy);
                     enemies.Add(enemy.transform);
                 }
@@ -121,12 +121,12 @@ namespace CubeCoachGame
             var hits = session.Replay.hits;
             while (shownHits < hits.Count)
                 goals[hits[shownHits++].goal].gameObject.SetActive(false);
-            if (enemies.Count > 0 && shownHits < goals.Count)
+            if (session.Replay.level.mazeSeed > 0 && shownHits < goals.Count)
                 goals[shownHits].color = Color.white;
             if (pulseGoals)
             {
                 float intensity = Mathf.PingPong(session.Elapsed * 1.2f, 0.16f) + 0.84f;
-                for (int i = shownHits; i < (enemies.Count > 0 ? Mathf.Min(shownHits + 1, goals.Count) : goals.Count); i++)
+                for (int i = shownHits; i < (session.Replay.level.mazeSeed > 0 ? Mathf.Min(shownHits + 1, goals.Count) : goals.Count); i++)
                     goals[i].color = new Color(intensity, intensity, intensity);
             }
         }

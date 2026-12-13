@@ -12,12 +12,16 @@ namespace CubeCoachGame
         public float playerSpeed;
         public int goalCount, obstacleCount;
         public Level level;
+        public MapDesign[] designs;
+        private int nextDesign;
+        internal bool InklingMaps => layout == "inkling";
 
         [Serializable]
         private sealed class CompactLayout
         {
             public int v, m;
             public float[] g, b;
+            public MapDesign design;
             public float p = 4.5f, s = 40f;
         }
 
@@ -48,10 +52,11 @@ namespace CubeCoachGame
                     playerSpeed = compact.p,
                     level = new Level
                     {
-                        title = "Compact arena",
+                        title = compact.design?.title ?? "Compact arena",
                         description = "Collect all the yellow goals.",
                         seconds = compact.s, mazeSeed = compact.m,
-                        goals = compact.m > 0 ? Maze.Goals(compact.m) : Unpack(compact.g),
+                        goals = compact.design?.goals ?? (compact.m > 0 ? Maze.Goals(compact.m) : Unpack(compact.g)),
+                        design = compact.design,
                         obstacles = Unpack(compact.b)
                     }
                 };
@@ -69,8 +74,14 @@ namespace CubeCoachGame
                 if (config.goalCount < 1 || config.goalCount > 8)
                     throw new InvalidDataException("Random layouts require 1–8 goals.");
             }
-            else if (config.layout != "maze" && (config.layout != "fixed" || !ArenaRules.IsValidLevel(config.level)))
+            else if (config.layout != "maze" && !config.InklingMaps &&
+                (config.layout != "fixed" || !ArenaRules.IsValidLevel(config.level)))
                 throw new InvalidDataException("Fixed layout has invalid goals or obstacles.");
+            if (config.designs != null)
+                foreach (var design in config.designs)
+                    if (!ArenaRules.IsValidLevel(new Level { title = design?.title, description = config.level.description,
+                        seconds = config.level.seconds, goals = design?.goals, mazeSeed = 1, design = design }))
+                        throw new InvalidDataException("Invalid authored map geometry.");
 
             return config;
         }
@@ -91,13 +102,16 @@ namespace CubeCoachGame
         {
             if (layout == "fixed")
                 return level;
-            if (layout == "maze")
+            if (layout == "maze" || InklingMaps)
             {
                 int seed = UnityEngine.Random.Range(1, int.MaxValue);
+                MapDesign design = designs is { Length: > 0 } ? designs[nextDesign++ % designs.Length] : null;
+                if (InklingMaps)
+                    design = Maze.ProceduralDesign(seed);
                 return new Level
                 {
-                    title = level.title, description = level.description, seconds = level.seconds,
-                    mazeSeed = seed, goals = Maze.Goals(seed), obstacles = Array.Empty<Point>(),
+                    title = design?.title ?? level.title, description = level.description, seconds = level.seconds,
+                    mazeSeed = seed, goals = design?.goals ?? Maze.Goals(seed), obstacles = Array.Empty<Point>(), design = design,
                     playerSpeed = playerSpeed
                 };
             }

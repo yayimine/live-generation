@@ -3,11 +3,10 @@ import json
 import math
 from pathlib import Path
 from statistics import median
-import sys
 
-from coach_paths import DATA
+from coach_paths import DATA, LEGACY_UNITY_RUNS, STUDIO_DATA
 from game_config import configured_level, validate_level
-from maze import walls as maze_walls
+from maze import map_walls
 from run_metrics import reference_distance, xy
 
 HISTORY_SIZE = 6
@@ -20,7 +19,10 @@ def pack_layout(level):
         return [int(axis) if axis == int(axis) else axis
                 for point in sorted(map(xy, points)) for axis in point]
     if seed := level.get("mazeSeed"):
-        return {"v": 1, "m": seed}
+        layout = {"v": 1, "m": seed}
+        if level.get("design"):
+            layout["design"] = level["design"]
+        return layout
     return {"v": 1, "g": flatten(level["goals"]), "b": flatten(level.get("obstacles") or [])}
 
 
@@ -55,10 +57,10 @@ def read_runs(folders, limit=None):
 
 
 def default_runs():
-    unity = (Path.home() / "AppData/LocalLow" if sys.platform == "win32" else
-             Path.home() / "Library/Application Support" if sys.platform == "darwin" else
-             Path.home() / ".config/unity3d")
-    return [DATA / "runs", unity / "DefaultCompany/live generation/Runs"]
+    runs = [DATA / "runs"]
+    if DATA != STUDIO_DATA:
+        runs.append(LEGACY_UNITY_RUNS)
+    return runs
 
 
 def compress_run(run):
@@ -98,8 +100,8 @@ def validate_history(value):
 
 
 def route_hint(level, speed):
-    if seed := level.get("mazeSeed"):
-        length = reference_distance([(0, 0), *map(xy, level["goals"])], [], maze_walls(seed))
+    if level.get("mazeSeed"):
+        length = reference_distance([(0, 0), *map(xy, level["goals"])], [], map_walls(level))
         return round(length / speed, 1) if length is not None else None
     remaining = sorted(map(xy, level["goals"]))
     route = [(0, 0)]

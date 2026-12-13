@@ -11,56 +11,20 @@ that location. Studio uses the bundled default arena config. To use a custom
 config from the project, select it with **Game config…**. When Inkling is
 installed in Studio’s Application Support folder, the app uses that copy.
 
-## Desktop app
+## Map design in Studio
 
-Double-click **Cube Coach Studio.app** in the Unity project folder. Keep the app next to `LocalCoach`.
-
-- **Import replays** selects the Unity Runs folder. **Refresh** reloads imported data.
-- Select a run to inspect its recorded positions, goal layout, and full JSON.
-- **Prepare / train forecasts** builds time preferences from replays without labels. The [Inkling guide](INKLING-JUDGE.md) explains the automatic CUDA training worker.
-- **Evaluate forecasts…** measures error in seconds on held-out arenas.
-- **Export ratings** preserves the older manual-label workflow.
-- **Start coach** loads Inkling’s completion-time forecaster.
-  Choose **Use fine-tuned Inkling GGUF…** under **Coach options** to select exported weights.
-  **Stop job** ends a job started by Studio.
-
-Studio runs one training or coach job at a time. Stop a separately launched coach before starting another on the same port. A route preview joins positions captured at input changes, so use the full replay JSON when judging timing or boundary contacts. Studio uses its Application Support model copy when available and looks next to the project otherwise. To rebuild the app, run `.venv/bin/python build_studio.py` from `LocalCoach` with PyInstaller installed.
-
-### Collect runs inside Studio
-
-Click **Play & collect…**, then **Start practice**. Move with WASD and collect the
-yellow goals and steer around the solid gray blocks. The default maze generates staggered walls and moving patrols on a 60-second
-timer. Collect the lit beacons in order. Use **Game config…** for a fixed maze
-or to play the classic short rounds. Each run saves
-its geometry, input and outcome when you clear the arena, the clock runs out,
-or you press Enter.
-
-With **Continue automatically** enabled, the prepared arena starts after the
-run is saved. Turn it off to inspect the run and use **Play next run** when
-you are ready. From the second round onward, **Ask Inkling** forecasts the
-active arena during play. Successful clears supply observed times for
-training without manual ratings.
-
-### Optional legacy rating tools
-
-Click **Label next run** to start the queue. Set the split and optional session
-group on an unlabeled run to reuse them for the batch. With the replay list
-focused, press **1–9** or **0** for 10 to save and advance. **Space** skips the
-run for this session. **Undo** restores the previous label or returns a newly
-rated run to the queue. **Reset skipped runs** brings manually skipped runs back.
-
-The review shows goals hit, time used, distance, and the route. Click the
-suggested rating to fill it in, then adjust it or confirm with **Enter**. The
-suggestion uses goal completion and time, with a default route point when the
-player moved. **Skip near-duplicates** compares unlabeled runs against labeled
-ones on the same layout. It uses goal order, outcome, time, distance, and
-recorded positions. Turn it off to include those runs in the queue.
-
-### Evaluate a forecast
-
-Prepare the time DPO data, then click **Evaluate forecasts…**. The report in
-`data/evaluations` shows the model estimate, actual clear time, and error on
-held-out layouts. Route fallbacks are reported separately.
+- Enter a text brief in **Map workshop** and click **Generate map**. Click to
+  add ordered beacons, drag to add walls and patrol routes, and use **Erase**
+  or **Undo** to revise the layout. New default playtests prepare the next
+  Inkling map in the background.
+- Use **Save map…** to export a game config. **Playtest** uses the map in Studio.
+  Unity can load the same file with `--game-config`.
+- Use **Judge map** to get Inkling's visual critique. Placement guides in the
+  overview mark patrol paths and beacon order. The scoring rubric covers
+  composition, patrol and objective placement, and art cohesion.
+- **Run library** adds replay files and folders, opens the shared Runs folder,
+  and restores removed runs. **Remove run** archives a playtest and its
+  associated files. **Refresh** shows new Unity playtests.
 
 ## Command-line workflow
 
@@ -79,3 +43,25 @@ ratings, and `data/train.jsonl` and `data/test.jsonl` for exported datasets.
 See the [Windows training guide](../WINDOWS-TRAINING.md) for collection,
 LoRA training, and evaluation. The installed weight revision is recorded in
 [model-source.json](model-source.json). Keep private runs and weights out of Git.
+
+
+## Train map output with DPO
+
+Run these commands from `LocalCoach`. The preparation step produces separate
+training and held-out sets. Chosen responses decode to playable maps. Rejected
+responses cover missing fields, prose, duplicated or reserved cells, and invalid
+counts. The coach can also record invalid real attempts with their repaired or
+replacement recipes. Rerunning preparation includes those observations.
+
+```sh
+python prepare_map_dpo.py --output ./data/map-dpo
+python train_lora.py --map-dpo --check-data --data ./data/map-dpo/test.jsonl
+python train_lora.py --map-dpo --data ./data/map-dpo/train.jsonl \
+  --output ./adapters/inkling-map-recipe --export-gguf q4_k_m
+```
+
+Export the GGUF on the supported NVIDIA CUDA training machine and select it in
+Studio with **Options → Choose Inkling weights…**. For a command-line coach,
+pass the exported file as `run_inkling.py --weights PATH`. DPO encourages valid
+text. The live schema, map validator, and procedural generator handle invalid
+or unavailable model responses.

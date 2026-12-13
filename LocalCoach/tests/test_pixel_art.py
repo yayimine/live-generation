@@ -1,8 +1,9 @@
+import base64
 import unittest
 
 from arena_image import render_arena
 from game_engine import Run
-from pixel_art import GOAL_CUE, WALL_CUE, cues, pixels
+from pixel_art import GOAL_CUE, WALL_CUE, cues, generated_tiles, pixels
 
 
 def level():
@@ -40,3 +41,14 @@ class PixelArtTests(unittest.TestCase):
         replay = Run(level()).replay()
         self.assertNotEqual(render_arena(replay), render_arena(replay, pixel_style=True))
         self.assertEqual(cues({}), 0)
+
+    def test_replay_keeps_generated_maze_sprites_and_falls_back_on_bad_art(self):
+        replay = Run(dict(level(), mazeSeed=1357)).replay()
+        before = render_arena(replay, pixel_style=True)
+        tiles = bytes((232, 65, 82, 255)) * 512 + bytes(2048)
+        encoded = base64.b64encode(tiles).decode("ascii")
+        replay["level"]["art"] = {"seed": 23, "patrol": encoded, "moss": encoded}
+        self.assertEqual(generated_tiles(replay["level"]["art"]), [tiles, tiles])
+        self.assertNotEqual(render_arena(replay, pixel_style=True), before)
+        replay["level"]["art"]["moss"] = "broken"
+        self.assertEqual(render_arena(replay, pixel_style=True), before)

@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace CubeCoachGame
@@ -53,6 +54,32 @@ namespace CubeCoachGame
                     pixels[i + Tile * 5] = ColorOf(y < 10 ? 0x386251u : y < 18 ? 0x56865du : 0x8bb774u);
             }
             return pixels;
+        }
+
+        internal static bool ApplyGenerated(Color32[] atlas, GeneratedArt art)
+        {
+            if (art == null || art.seed <= 0)
+                return false;
+            byte[] patrol = new byte[Tile * Tile * 4], moss = new byte[Tile * Tile * 4];
+            if (!Convert.TryFromBase64String(art.patrol ?? "", patrol, out int patrolSize) ||
+                !Convert.TryFromBase64String(art.moss ?? "", moss, out int mossSize) ||
+                patrolSize != patrol.Length || mossSize != moss.Length)
+                return false;
+            CopySprite(patrol, 4);
+            CopySprite(moss, 5);
+            return true;
+
+            void CopySprite(byte[] sprite, int slot)
+            {
+                // The coach encodes rows top-first. Unity textures store the bottom row first.
+                for (int y = 0; y < Tile; y++)
+                for (int x = 0; x < Tile; x++)
+                {
+                    int start = ((Tile - 1 - y) * Tile + x) * 4;
+                    atlas[y * Width + slot * Tile + x] =
+                        new Color32(sprite[start], sprite[start + 1], sprite[start + 2], sprite[start + 3]);
+                }
+            }
         }
 
         private static Color32 ColorOf(uint rgb) =>
